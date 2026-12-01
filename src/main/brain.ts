@@ -26,7 +26,7 @@ import { trimToBudget } from './history-budget';
 import { taskOutcomeFor, type TaskOutcome } from './task-outcome';
 import { isBareConsent } from './pass-request';
 import { languageSample, proactiveMessage } from './tip-language';
-import { costVerdict, awayCutoffMs, DEFER_RETRY_MS } from './proactive/gates';
+import { costVerdict, shouldQuickRetry, awayCutoffMs, DEFER_RETRY_MS } from './proactive/gates';
 // v0.18.3 — static imports for local modules that brain.ts uses
 // lazily via require() elsewhere. Rollup's tree-shaker doesn't follow
 // dynamic require() calls reliably for ALL targets — empirically mail-
@@ -2588,18 +2588,22 @@ export class Brain {
     previousFingerprint: string,
   ): boolean {
     if (force || !LUMIERE_GATE || !lumiere) return false;
-    const verdict = costVerdict(lumiere.costMult, this.proactiveDeferRetries);
+    const verdict = costVerdict(lumiere.costMult);
     if (verdict === 'fire') { this.proactiveDeferRetries = 0; return false; }
     if (verdict === 'defer') {
-      this.proactiveDeferRetries++;
+      // The tip stays pending: the screen is "unseen" again, so the next
+      // check (a quick retry below, or the regular interval) tries again.
       this.lastScreenFingerprint = previousFingerprint;
-      if (!this.proactiveDeferTimer) {
+      let retryInMs: number | null = null;
+      if (!this.proactiveDeferTimer && shouldQuickRetry(this.proactiveDeferRetries)) {
+        this.proactiveDeferRetries++;
+        retryInMs = DEFER_RETRY_MS;
         this.proactiveDeferTimer = setTimeout(() => {
           this.proactiveDeferTimer = null;
           void this.proactiveCheck();
         }, DEFER_RETRY_MS);
       }
-      log.info('Proactive.deferred', { reason: 'user_mid_input', costMult: lumiere.costMult, retry: this.proactiveDeferRetries, retry_in_ms: DEFER_RETRY_MS });
+      log.info('Proactive.deferred', { reason: 'user_mid_input', costMult: lumiere.costMult, quick_retries: this.proactiveDeferRetries, retry_in_ms: retryInMs });
       return true;
     }
     this.proactiveDeferRetries = 0;

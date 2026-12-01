@@ -33,7 +33,10 @@ export const LUMIERE_COST_HARD = 1.4;
 
 /** How soon to look again after holding a tip back for typing. */
 export const DEFER_RETRY_MS = 6_000;
-/** Retries per held-back tip before waiting for the next regular tick. */
+/**
+ * Quick re-checks per held-back tip. After these the tip is still not lost:
+ * it stays pending and the regular check interval picks it up.
+ */
 export const MAX_DEFER_RETRIES = 5;
 
 /** The user is "away" only after this long, however short the check interval. */
@@ -44,13 +47,21 @@ export type CostVerdict = 'fire' | 'defer' | 'drop';
 /**
  * What to do with a tip given the interruption cost.
  *   fire  — cheap enough, speak.
- *   defer — the user is mid-input; try again shortly, keep the screen "unseen".
- *   drop  — call / presentation / DND, or retries are used up.
+ *   defer — the user is mid-input. Keep the screen "unseen" so the tip stays
+ *           pending, however long the typing lasts. Never downgraded to drop:
+ *           found live, a drop after the retries ran out lost the tip exactly
+ *           as before the fix.
+ *   drop  — call / presentation / DND: the moment is wrong for a lasting
+ *           reason, let this one go.
  */
-export function costVerdict(costMult: number, retriesSoFar: number): CostVerdict {
+export function costVerdict(costMult: number): CostVerdict {
   if (!(costMult >= LUMIERE_COST_SUPPRESS)) return 'fire';
-  if (costMult >= LUMIERE_COST_HARD) return 'drop';
-  return retriesSoFar < MAX_DEFER_RETRIES ? 'defer' : 'drop';
+  return costMult >= LUMIERE_COST_HARD ? 'drop' : 'defer';
+}
+
+/** Whether a deferred tip gets one more quick re-check (else wait for the next regular tick). */
+export function shouldQuickRetry(quickRetriesSoFar: number): boolean {
+  return quickRetriesSoFar < MAX_DEFER_RETRIES;
 }
 
 /**
