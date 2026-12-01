@@ -125,6 +125,18 @@ const REMOTE_OR_SECRET: Rule[] = [
   { why: 'script host or system binary that runs other code', re: rx(String.raw`(?:^|[^\w.-])(?:mshta|rundll32|regsvr32|wscript|cscript|msiexec|installutil|cmstp)(?:\.exe)?${END}`) },
   { why: 'runs code built at run time', re: rx(String.raw`\s-(?:e|ec|enc|encodedcommand)\s+[a-z0-9+/=]{16,}|\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|iex|invoke-expression|cmd|powershell|pwsh)(?:\.exe)?${END}|<\(`) },
   { why: 'runs a file from Downloads, Temp or AppData', re: rx(CS + RUNNER + DROP_PATH) },
+  // 0.24.16 — forms that slipped past the list above (each one was run against
+  // the classifier and came back "safe"). They hide WHAT runs from the rules:
+  // a network share, a loop or condition whose body is not at command
+  // position, a command built from another command's output, a process
+  // started through WMI, .NET called directly from PowerShell.
+  { why: 'reaches a network share', re: rx(String.raw`(?:^|[\s"'=(,;&|])\\\\[\w.$-]+\\[^\s\\]`) },
+  { why: 'loop or condition (the commands inside are not checked)', re: rx(CS + String.raw`(?:for|forfiles|if|foreach|while|do|switch)(?![\w-])`) },
+  { why: 'loop or condition (the commands inside are not checked)', re: rx(String.raw`\|\s*(?:foreach-object|foreach|%)\s*\{`) },
+  { why: 'runs a command held in a variable', re: rx(CS + String.raw`(?:(?:[&.]\s*)?(?:%{1,2}~?\w+%?|!\w+!)|[&.]\s*[$(])`) },
+  { why: 'starts a process indirectly', re: rx(String.raw`\bwmic(?:\.exe)?\b[^\r\n]*\bcall\b|\b(?:invoke-wmimethod|invoke-cimmethod|iwmi|icim)\b|\bwin32_process\b|\b(?:start-job|register-scheduledtask|register-objectevent|new-pssession|invoke-command|icm)\b`) },
+  { why: 'calls .NET or COM directly', re: rx(String.raw`\[[\w.]*\b(?:io|net|reflection|diagnostics|runtime|management|win32|security|convert|activator|scriptblock|appdomain|type|environment|text\.encoding|marshal|assembly|file|directory|process)\b[\w.]*\]\s*::|\badd-type\b|\bnew-object\s+(?:-com(?:object)?\b|(?:-typename\s+)?(?:system\.)?(?:io|net|diagnostics|management)\.)`) },
+  { why: 'looks things up over the network', re: rx(CS + String.raw`(?:nslookup|dig|host|resolve-dnsname|test-netconnection|tnc|finger|tftp)(?:\.exe)?${END}`) },
   { why: 'reads a secret location', re: rx(String.raw`(?:^|[\s\\/"'=(~])\.(?:ssh|aws|gnupg|azure|kube|docker)(?![\w-])|\.git-credentials|\.netrc\b|\.npmrc\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b`) },
   { why: 'reads a secret location', re: rx(String.raw`[\\/]user data(?![\w-])|\b(?:login data|cookies\.sqlite|logins\.json|key[34]\.db)\b|agent-server\.json|microsoft[\\/](?:credentials|protect|vault)\b|\b(?:cmdkey|vaultcmd)\b|\.(?:pem|key|pfx|p12|kdbx|ppk)(?![\w-])`) },
   { why: 'reads a secret location', re: rx(String.raw`(?:^|[\s\\/"'=])\.env(?:\.[\w-]+)*(?=$|[\s"'|;&)])`) },
@@ -384,6 +396,19 @@ export function bypassDecision(
   injectionSeen: boolean,
 ): ApprovalCtx['decision'] {
   return mode === 'bypass' && decision === 'approve' && !injectionSeen ? 'allow' : decision;
+}
+
+/**
+ * After untrusted content tried to give Clippy orders in this task, an
+ * 'allow' from the policy mode is not enough for anything beyond reading and
+ * plain clicks/typing (those go through the governor). True → ask.
+ */
+export function injectionTightens(
+  decision: ApprovalCtx['decision'],
+  actionClass: ActionClass,
+  injectionSeen: boolean,
+): boolean {
+  return injectionSeen && decision === 'allow' && actionClass !== 'read_only' && actionClass !== 'desktop_input';
 }
 
 /**
