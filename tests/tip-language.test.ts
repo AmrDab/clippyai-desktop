@@ -23,4 +23,13 @@ describe('proactiveMessage', () => {
     expect(msg).toMatch(/^Current screen:\nYouTube\n\n/);
     expect(msg).toContain('«je suis dans profil»');
   });
+
+  it('names the right keys for the platform', () => {
+    expect(proactiveMessage('YouTube', '', 'win32')).toContain('Windows keys (Ctrl, Alt, Shift, Win)');
+    expect(proactiveMessage('YouTube', '', 'win32')).toContain('Never Cmd');
+    expect(proactiveMessage('YouTube', '', 'darwin')).toContain('Mac keys');
+    expect(proactiveMessage('YouTube', '', 'linux')).toBe('Current screen:\nYouTube');
+    const msg = proactiveMessage('YouTube', 'bonjour tout le monde', 'win32');
+    expect(msg.indexOf('Windows keys')).toBeLessThan(msg.indexOf('«bonjour'));
+  });
 });
