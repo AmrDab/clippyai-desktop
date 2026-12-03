@@ -1,0 +1,357 @@
+/* Classic Windows dialog theme for the Settings window.
+   Loaded after style.css. Cosmetic only: colors, borders and how controls
+   look. No layout, ids, classes or behavior change. The Mac keeps its own
+   look ([data-platform="mac"] rules in style.css). */
+
+body.settings-window:not([data-platform="mac"]) {
+  --c-face: #f0f0f0;
+  --c-field: #ffffff;
+  --c-ink: #1b1b1b;
+  --c-ink-muted: #5d5d5d;
+  --c-edge: #d6d6d6;
+  --c-edge-strong: #8a8a8a;
+  --c-btn: #fdfdfd;
+  --c-btn-edge: #d0d0d0;
+  --c-accent: #0067c0;
+  --c-select: #cce8ff;
+  --c-select-edge: #99d1ff;
+
+  --s-ink: var(--c-ink);
+  --s-ink-muted: var(--c-ink-muted);
+  --s-ink-faint: #8a8a8a;
+  --s-surface: var(--c-face);
+  --s-surface-soft: var(--c-face);
+  --s-surface-sunk: var(--c-field);
+  --s-hairline: var(--c-edge);
+  --s-hairline-strong: var(--c-edge-strong);
+  --s-divider: transparent;
+  --s-accent: var(--c-accent);
+  --s-accent-ink: #fff;
+  --s-accent-soft: var(--c-select);
+  --s-accent-ring: rgba(0, 103, 192, 0.35);
+  --s-info: var(--c-accent);
+  --s-ring: 0 0 0 1px var(--c-ink);
+
+  background: var(--c-face);
+  color: var(--c-ink);
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  -webkit-font-smoothing: auto;
+  accent-color: var(--c-accent);
+}
+
+/* Sidebar: a plain list with Explorer-style selection */
+body.settings-window:not([data-platform="mac"]) .settings-nav {
+  background: var(--c-face);
+  border-right: 1px solid var(--c-edge);
+}
+body.settings-window:not([data-platform="mac"]) .settings-nav-group {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-ink-muted);
+}
+body.settings-window:not([data-platform="mac"]) .settings-nav-item {
+  color: var(--c-ink);
+  border: 1px solid transparent;
+  border-radius: 2px;
+  transition: none;
+}
+body.settings-window:not([data-platform="mac"]) .settings-nav-item:hover {
+  background: #e5f3ff;
+  border-color: #cce8ff;
+}
+body.settings-window:not([data-platform="mac"]) .settings-nav-item.active {
+  background: var(--c-select);
+  border: 1px solid var(--c-select-edge);
+  font-weight: 400;
+  box-shadow: none;
+}
+body.settings-window:not([data-platform="mac"]) .settings-nav-item:focus-visible {
+  outline: 1px dotted var(--c-ink);
+  outline-offset: -3px;
+}
+
+/* Section heading with an etched rule */
+body.settings-window:not([data-platform="mac"]) .settings-section .s-section-head {
+  border-bottom: 1px solid var(--c-edge);
+  box-shadow: 0 1px 0 #fff;
+}
+body.settings-window:not([data-platform="mac"]) .settings-section .s-section-title,
+body.settings-window:not([data-platform="mac"]) .settings-section h2 {
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+/* Cards become group boxes: the title sits on the top border */
+body.settings-window:not([data-platform="mac"]) .s-card {
+  background: transparent;
+  border: 1px solid var(--c-edge);
+  border-radius: 4px;
+  margin-top: 14px;
+}
+body.settings-window:not([data-platform="mac"]) .s-card__header {
+  margin-top: -29px;
+}
+body.settings-window:not([data-platform="mac"]) .s-card__title {
+  display: inline-block;
+  background: var(--c-face);
+  padding: 0 4px;
+  margin-left: -4px;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+body.settings-window:not([data-platform="mac"]) .s-card__subtitle {
+  color: var(--c-ink-muted);
+}
+body.settings-window:not([data-platform="mac"]) .s-row__label { font-weight: 400; }
+
+/* Fields: white, grey edge, blue underline on focus */
+body.settings-window:not([data-platform="mac"]) .settings-section input[type="text"],
+body.settings-window:not([data-platform="mac"]) .settings-section input[type="url"],
+body.settings-window:not([data-platform="mac"]) .settings-section input[type="password"],
+body.settings-window:not([data-platform="mac"]) .settings-section input[type="email"],
+body.settings-window:not([data-platform="mac"]) .settings-section input[type="number"],
+body.settings-window:not([data-platform="mac"]) .settings-section textarea,
+body.settings-window:not([data-platform="mac"]) .settings-section select,
+body.settings-window:not([data-platform="mac"]) .s-input,
+body.settings-window:not([data-platform="mac"]) .s-select {
+  background: var(--c-field);
+  border: 1px solid var(--c-edge);
+  border-bottom: 1px solid var(--c-edge-strong);
+  border-radius: 3px;
+  color: var(--c-ink);
+  transition: none;
+}
+body.settings-window:not([data-platform="mac"]) .settings-section input:focus,
+body.settings-window:not([data-platform="mac"]) .settings-section textarea:focus,
+body.settings-window:not([data-platform="mac"]) .settings-section select:focus,
+body.settings-window:not([data-platform="mac"]) .s-input:focus,
+body.settings-window:not([data-platform="mac"]) .s-select:focus {
+  border-color: var(--c-edge);
+  border-bottom: 2px solid var(--c-accent);
+  box-shadow: none;
+}
+body.settings-window:not([data-platform="mac"]) .settings-section input[readonly],
+body.settings-window:not([data-platform="mac"]) .s-input[readonly],
+body.settings-window:not([data-platform="mac"]) .license-display {
+  background: var(--c-field);
+  border: 1px solid var(--c-edge-strong);
+  color: var(--c-ink);
+}
+body.settings-window:not([data-platform="mac"]) .settings-section input[disabled],
+body.settings-window:not([data-platform="mac"]) .s-input[disabled] {
+  background: var(--c-face);
+  color: #8a8a8a;
+}
+
+/* Value readouts look like small read-only fields */
+body.settings-window:not([data-platform="mac"]) .s-value-chip {
+  background: var(--c-field);
+  border: 1px solid var(--c-edge-strong);
+  border-radius: 2px;
+  color: var(--c-ink);
+  font-weight: 400;
+}
+
+/* Buttons: light face, grey edge; the accent one is the default button */
+body.settings-window:not([data-platform="mac"]) .s-button,
+body.settings-window:not([data-platform="mac"]) .btn-test,
+body.settings-window:not([data-platform="mac"]) .btn-install-extension {
+  min-height: 32px;
+  min-width: 86px;
+  justify-content: center;
+  background: var(--c-btn);
+  border: 1px solid var(--c-btn-edge);
+  border-radius: 4px;
+  color: var(--c-ink);
+  font-weight: 400;
+  box-shadow: none;
+  transition: none;
+}
+body.settings-window:not([data-platform="mac"]) .s-button:hover,
+body.settings-window:not([data-platform="mac"]) .btn-test:hover,
+body.settings-window:not([data-platform="mac"]) .btn-install-extension:hover {
+  background: #e5f1fb;
+  border-color: var(--c-accent);
+}
+body.settings-window:not([data-platform="mac"]) .s-button:active { background: #cce4f7; }
+body.settings-window:not([data-platform="mac"]) .s-button:focus-visible {
+  box-shadow: none;
+  outline: 1px dotted var(--c-ink);
+  outline-offset: -4px;
+}
+body.settings-window:not([data-platform="mac"]) .s-button--accent {
+  background: var(--c-btn);
+  color: var(--c-ink);
+  border: 1px solid var(--c-accent);
+  box-shadow: inset 0 0 0 1px var(--c-accent);
+}
+body.settings-window:not([data-platform="mac"]) .s-button--accent:hover { background: #e5f1fb; }
+body.settings-window:not([data-platform="mac"]) .s-button--ghost {
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--c-accent);
+}
+body.settings-window:not([data-platform="mac"]) .s-button--ghost:hover {
+  background: transparent;
+  border-color: transparent;
+  text-decoration: underline;
+}
+
+/* Toggle switches become classic check boxes (same spot in each row) */
+body.settings-window:not([data-platform="mac"]) .toggle-switch,
+body.settings-window:not([data-platform="mac"]) .s-card .toggle-switch,
+body.settings-window:not([data-platform="mac"]) .settings-section .toggle-switch {
+  width: 16px;
+  height: 16px;
+}
+body.settings-window:not([data-platform="mac"]) .toggle-slider,
+body.settings-window:not([data-platform="mac"]) .s-card .toggle-slider,
+body.settings-window:not([data-platform="mac"]) .settings-section .toggle-slider {
+  background: var(--c-field);
+  border: 1px solid #5d5d5d;
+  border-radius: 3px;
+  transition: none;
+}
+body.settings-window:not([data-platform="mac"]) .toggle-slider::before,
+body.settings-window:not([data-platform="mac"]) .s-card .toggle-slider::before,
+body.settings-window:not([data-platform="mac"]) .settings-section .toggle-slider::before {
+  width: 4px;
+  height: 8px;
+  left: 4.5px;
+  top: 1.5px;
+  background: transparent;
+  border-radius: 0;
+  border: solid transparent;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  transition: none;
+}
+body.settings-window:not([data-platform="mac"]) .toggle-switch input:checked + .toggle-slider,
+body.settings-window:not([data-platform="mac"]) .s-card .toggle-switch input:checked + .toggle-slider,
+body.settings-window:not([data-platform="mac"]) .settings-section .toggle-switch input:checked + .toggle-slider {
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+}
+body.settings-window:not([data-platform="mac"]) .toggle-switch input:checked + .toggle-slider::before,
+body.settings-window:not([data-platform="mac"]) .s-card .toggle-switch input:checked + .toggle-slider::before,
+body.settings-window:not([data-platform="mac"]) .settings-section .toggle-switch input:checked + .toggle-slider::before {
+  border-color: #fff;
+  transform: rotate(45deg);
+}
+body.settings-window:not([data-platform="mac"]) .toggle-switch:hover .toggle-slider { border-color: var(--c-ink); }
+body.settings-window:not([data-platform="mac"]) .toggle-switch input:focus-visible + .toggle-slider {
+  outline: 1px dotted var(--c-ink);
+  outline-offset: 2px;
+}
+
+/* Sliders: thin sunken track, blue rectangular thumb */
+body.settings-window:not([data-platform="mac"]) .settings-section input[type="range"] {
+  height: 4px;
+  background: #e6e6e6;
+  border: 1px solid #bcbcbc;
+  border-radius: 2px;
+}
+body.settings-window:not([data-platform="mac"]) .settings-section input[type="range"]::-webkit-slider-thumb {
+  width: 10px;
+  height: 20px;
+  background: var(--c-accent);
+  border: none;
+  border-radius: 2px;
+  box-shadow: none;
+  transition: none;
+}
+body.settings-window:not([data-platform="mac"]) .settings-section input[type="range"]::-webkit-slider-thumb:hover { background: #1975c5; }
+body.settings-window:not([data-platform="mac"]) .settings-section input[type="range"]::-webkit-slider-thumb:active {
+  transform: none;
+  background: #005ba1;
+}
+
+/* Choice cards become plain option rows inside the group box */
+body.settings-window:not([data-platform="mac"]) .s-radio-card {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 2px;
+}
+body.settings-window:not([data-platform="mac"]) .s-radio-card:hover { background: #e5f3ff; border-color: #cce8ff; }
+body.settings-window:not([data-platform="mac"]) .s-radio-card:has(input:checked) {
+  background: var(--c-select);
+  border-color: var(--c-select-edge);
+  box-shadow: none;
+}
+
+/* Badges, status lines, key caps */
+body.settings-window:not([data-platform="mac"]) .s-badge {
+  background: var(--c-field);
+  border: 1px solid var(--c-edge-strong);
+  border-radius: 2px;
+  color: var(--c-ink);
+  font-weight: 400;
+}
+body.settings-window:not([data-platform="mac"]) .s-status {
+  background: var(--c-field);
+  border: 1px solid var(--c-edge);
+  border-radius: 2px;
+}
+body.settings-window:not([data-platform="mac"]) .s-keycap kbd {
+  background: var(--c-btn);
+  border: 1px solid var(--c-btn-edge);
+  border-radius: 3px;
+  box-shadow: none;
+}
+
+/* Links and scrollbar */
+body.settings-window:not([data-platform="mac"]) .s-link,
+body.settings-window:not([data-platform="mac"]) .s-row__help a,
+body.settings-window:not([data-platform="mac"]) .s-help a,
+body.settings-window:not([data-platform="mac"]) .s-link-list a { color: var(--c-accent); }
+body.settings-window:not([data-platform="mac"]) .settings-content { scrollbar-color: #c2c2c2 var(--c-face); }
+body.settings-window:not([data-platform="mac"]) .settings-content::-webkit-scrollbar { width: 12px; }
+body.settings-window:not([data-platform="mac"]) .settings-content::-webkit-scrollbar-track { background: var(--c-face); }
+body.settings-window:not([data-platform="mac"]) .settings-content::-webkit-scrollbar-thumb {
+  background: #c2c2c2;
+  border: 3px solid var(--c-face);
+  border-radius: 6px;
+}
+
+/* License tab: key box and the Upgrade call to action */
+body.settings-window:not([data-platform="mac"]) .license-display {
+  background: var(--c-field);
+  border: 1px solid var(--c-edge-strong);
+  border-radius: 3px;
+}
+body.settings-window:not([data-platform="mac"]) #upgrade-to-power-link {
+  background: var(--c-btn);
+  color: var(--c-ink);
+  border: 1px solid var(--c-accent);
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--c-accent);
+  filter: none;
+}
+body.settings-window:not([data-platform="mac"]) #upgrade-to-power-link:hover { background: #e5f1fb; }
+
+/* Apps tab: app tiles become flat buttons, group labels plain text */
+body.settings-window:not([data-platform="mac"]) .app-card {
+  background: var(--c-btn);
+  border: 1px solid var(--c-btn-edge);
+  border-radius: 4px;
+  box-shadow: none;
+  transform: none;
+  transition: none;
+}
+body.settings-window:not([data-platform="mac"]) .app-card:hover { background: #e5f1fb; border-color: var(--c-accent); }
+body.settings-window:not([data-platform="mac"]) .app-card[aria-pressed="true"] {
+  background: var(--c-select);
+  border-color: var(--c-select-edge);
+  box-shadow: none;
+}
+body.settings-window:not([data-platform="mac"]) .app-group-label {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+  color: var(--c-ink-muted);
+}
