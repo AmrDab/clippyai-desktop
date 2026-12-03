@@ -147,8 +147,34 @@ export function isShellSurface(processName?: string, title?: string): boolean {
   return /^explorer(?:\.exe)?$/i.test(p) && RUN_DIALOG_TITLE.test(String(title ?? '').trim());
 }
 
+// ── Command lines typed outside a terminal ───────────────────────────────
+// 0.24.16 — Explorer's address bar, Start search and a localized Run dialog
+// run a typed command line just as a terminal does, but none of them is a
+// "shell surface", so `powershell -w hidden -c …` + Enter went through as
+// plain typing. A submitted line that starts like a command asks, wherever
+// it is typed. Deliberately narrow: ordinary text, a search query, a URL, a
+// document name or a bare app name ("notepad", "powershell") does not match;
+// opening an app is system_control, and what is typed into it is judged there.
+const COMMAND_HOSTS = String.raw`(?:powershell|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32|msiexec|installutil|bitsadmin|certutil|curl|wget|wmic|schtasks|reg|net1?|sc|bash|sh|zsh|wsl|python[0-9.]*|py|node|osascript|ssh|scp|ftp|forfiles|conhost|wt|explorer|start)`;
+const RUNNABLE_EXT = String.raw`(?:exe|com|scr|bat|cmd|ps1|vbs|vbe|jse?|wsf|wsh|hta|msi|msp|jar|lnk|cpl|pif|reg)`;
+const COMMAND_LINE = new RegExp(
+  String.raw`^["']?(?:` +
+    String.raw`\\\\[\w.$-]+\\` +                                              // \\host\share…
+    String.raw`|(?:[^\s"']*[\\/])?${COMMAND_HOSTS}(?:\.exe)?["']?\s+(?:[-/]\S|["']|\S*[\\/.:]\S)` + // powershell -c …, cmd /c …, mshta https://… (an argument, not "python tutorial")
+    String.raw`|[^"'\r\n]*?[\\/][^"'\r\n\\/]*\.${RUNNABLE_EXT}["']?(?:\s|$)` + // a path to something runnable
+    String.raw`|\S+\.${RUNNABLE_EXT}["']?\s+\S` +                             // thing.exe with arguments
+  ')', 'i');
+
+/** True when a submitted line would be run as a command by Explorer / Start / Run. */
+export function looksLikeCommandLine(line: string): boolean {
+  const l = String(line ?? '').trim();
+  if (!l) return false;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(l)) return false; // a URL
+  return COMMAND_LINE.test(l);
+}
+
 /** The typed text or key chord submits the line (Enter / newline). */
-function submitsLine(tool: string, args: Record<string, unknown>, keys?: string): boolean {
+export function submitsLine(tool: string, args: Record<string, unknown>, keys?: string): boolean {
   if (tool === 'key_press') return /(^|\+)(enter|return)$/.test(normalizeChord(keys ?? String(args.key ?? args.combo ?? '')));
   return /[\r\n]/.test(String(args.text ?? ''));
 }

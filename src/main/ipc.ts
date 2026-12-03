@@ -1368,10 +1368,22 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
     permissionPolicyMod.markBypassConfirmed();
     return true;
   };
+  // 0.24.16 — the permission mode cannot change while Clippy is working. His
+  // own clicks reach his own menu and Settings window, so a page that got him
+  // to click "Trusted" switched the approval cards off for the rest of the
+  // task. Only a task produces synthetic clicks, so refusing during one closes
+  // that; the user changes the mode when Clippy is idle.
+  const policyLocked = (where: string): boolean => {
+    if (!brain.isBusy()) return false;
+    log.warn('Policy change refused: a task is running', { where });
+    return true;
+  };
   ipcMain.handle('guardrails:set-policy', async (event, payload: unknown) => {
     if (!fromSettings(event)) return null;
+    if (policyLocked('settings')) return permissionPolicyMod.getPolicy();
     const p = payload as { mode?: import('./permission-policy').Mode; classOverrides?: Record<string, import('./permission-policy').ClassDecision> };
     if (p?.mode === 'bypass' && !(await confirmBypass(getSettingsWindow()))) return permissionPolicyMod.getPolicy();
+    if (policyLocked('settings')) return permissionPolicyMod.getPolicy();
     return permissionPolicyMod.setPolicy({
       mode: p?.mode,
       classOverrides: p?.classOverrides as Partial<Record<import('./tool-meta').ActionClass, import('./permission-policy').ClassDecision>>,
@@ -1452,10 +1464,15 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
       label,
       type: 'radio',
       checked: permissionMode === mode,
+      // Greyed out mid-task, and re-checked on click: the task may have
+      // started after the menu opened.
+      enabled: !brain.isBusy(),
       click: () => {
         void (async () => {
+          if (policyLocked('context_menu')) return;
           // Unparented: Clippy's own window is a small transparent sprite.
           if (mode === 'bypass' && !(await confirmBypass(null))) return;
+          if (policyLocked('context_menu')) return;
           permissionPolicyMod.setPolicy({ mode });
         })();
       },

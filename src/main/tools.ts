@@ -84,7 +84,7 @@ import { captureScreen, HelperError } from './screenshot-helper';
 import { isMcpChromeReady, callMcpChromeTool, getMcpChromeStatus, MCP_CHROME_TOOLS } from './mcp-chrome';
 import type { ToolResult } from './types/tool-result';
 import type { KillTarget } from './approval-policy';
-import { GOVERNED_TOOLS, classifyRisk, type RiskVerdict } from './governor';
+import { GOVERNED_TOOLS, classifyRisk, isShellSurface, looksLikeCommandLine, submitsLine, type RiskVerdict } from './governor';
 import { makeReceipt, statusFromOutcome, verifyWrittenFile } from './receipt';
 import { typedTextLanded } from './tool-verdict';
 import { runApplescript, asValue, getAppPidByName, runCli, KEY_CODES, modifiersClause } from './mac-bridge';
@@ -5696,13 +5696,30 @@ export async function assessRisk(tool: string, params: Record<string, unknown> =
       }
     }
   } catch { /* no context — judge on args alone (already null) */ }
-  if (!url && !context && !processName) return null;
-  const verdict = classifyRisk({ tool, args: params, url, context, process: processName });
+  const verdict = (!url && !context && !processName)
+    ? null
+    : classifyRisk({ tool, args: params, url, context, process: processName });
   if (verdict?.family === 'terminal' && !typedCommandIsPlain(tool, params)) {
     // Not a plain command (or unknown): it asks whatever the user said.
     return { class: verdict.class, reason: verdict.reason };
   }
-  return verdict;
+  if (verdict) return verdict;
+  // A command line submitted outside a terminal (Explorer's address bar, Start
+  // search, a Run dialog in another language) runs too. When the window could
+  // not be read this still applies: unknown is not a reason to skip the check.
+  const outside = commandLineOutsideTerminal(tool, params, processName, context);
+  if (outside) return { class: 'destructive_exec', reason: `This would run a command typed outside a terminal: '${outside.length > 60 ? outside.slice(0, 57) + '…' : outside}'` };
+  return null;
+}
+
+/** The command-like line this call submits outside a shell surface, or null. */
+function commandLineOutsideTerminal(tool: string, params: Record<string, unknown>, processName?: string, title?: string): string | null {
+  if (tool !== 'type_text' && tool !== 'smart_type' && tool !== 'key_press') return null;
+  if (!submitsLine(tool, params)) return null;
+  if (isShellSurface(processName, title)) return null; // judged by the terminal rule above
+  const typed = pendingTypedLine() + (tool === 'key_press' ? '' : String(params.text ?? ''));
+  const lines = typed.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
+  return lines.find((l) => looksLikeCommandLine(l)) ?? null;
 }
 
 /**
