@@ -470,10 +470,11 @@
           </div>
         </div>
 
-        <!-- "hey clippy" wake phrase. Both platforms, default ON, also while he
-             sleeps: input-monitor.ts runs the helper in its wake-only mode
-             (a-z, space, a few named keys), matched in memory only. -->
-        <div class="s-card">
+        <!-- "hey clippy" wake phrase. macOS only (dropped on Windows 2026-12-03,
+             #46), default ON, also while he sleeps: input-monitor.ts runs the
+             helper in its wake-only mode (a-z, space, a few named keys),
+             matched in memory only. -->
+        <div class="s-card" data-mac-only>
           <div class="s-row s-row--inline">
             <div class="s-row__main">
               <div class="s-row__label">Say hey to summon: type "hey clippy" anywhere</div>

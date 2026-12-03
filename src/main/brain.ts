@@ -957,11 +957,13 @@ export class Brain {
   }
 
   /** Full capture only on darwin, while awake, with the opt-in on. Otherwise
-   *  wake-phrase listening alone (any platform, awake or asleep) when that
-   *  setting is on; with both off, turn the tap off and end the helper. */
+   *  wake-phrase listening alone (awake or asleep) when that setting is on;
+   *  with both off, turn the tap off and end the helper. The wake phrase is
+   *  macOS-only: owner 2026-12-03 dropped it on Windows (#46), so Windows never
+   *  starts the keyboard helper. */
   private applyInputAwareness(): void {
     try {
-      const wake = settingsStore.get('typeToSummonEnabled') !== false;
+      const wake = process.platform === 'darwin' && settingsStore.get('typeToSummonEnabled') !== false;
       if (process.platform === 'darwin' && this.mode === 'awake' && settingsStore.get('inputAwarenessEnabled') === true) {
         this.inputMonitor.enable(wake);
       } else if (wake) {

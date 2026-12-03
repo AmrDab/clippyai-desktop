@@ -242,7 +242,7 @@ async function loadConfig(): Promise<void> {
     });
   }
 
-  // "hey clippy" wake phrase (both platforms) — default ON.
+  // "hey clippy" wake phrase (macOS only) — default ON.
   const summonEl = document.getElementById('setting-type-to-summon') as HTMLInputElement | null;
   if (summonEl) {
     summonEl.checked = config.typeToSummonEnabled !== false;

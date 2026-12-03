@@ -81,16 +81,10 @@ win:
       filter:
         - "*.exe"
         - "*.dll"
-    # "hey clippy" wake-phrase keyboard monitor (C#), built by
-    # `npm run build-native` (scripts/build-native.js, .NET Framework csc.exe).
-    # Resolved via process.resourcesPath in src/main/input-monitor.ts. Copied
-    # as a folder + filter, like whisper: electron-builder passes .exe files
-    # from a folder copy to win.sign, but skips a single-file copy (0.24.15
-    # first build shipped this exe unsigned).
-    - from: native/clippy-input-monitor-win/.build
-      to: .
-      filter:
-        - "clippy-input-monitor.exe"
+    # The "hey clippy" keyboard monitor (native/clippy-input-monitor-win) is
+    # not shipped on Windows since 0.24.16: the wake phrase is macOS-only
+    # (#46). To bring it back, copy it as a folder + filter like whisper above
+    # (a single-file copy skips win.sign).
 
 mac:
   category: public.app-category.productivity

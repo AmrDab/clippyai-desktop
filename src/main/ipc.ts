@@ -524,7 +524,7 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
     if (settings.inputAwarenessEnabled !== undefined) {
       brain.setInputAwareness(Boolean(settings.inputAwarenessEnabled));
     }
-    // "hey clippy" wake phrase (both platforms, default on).
+    // "hey clippy" wake phrase (macOS only, default on).
     if (settings.typeToSummonEnabled !== undefined) {
       brain.setTypeToSummon(Boolean(settings.typeToSummonEnabled));
     }

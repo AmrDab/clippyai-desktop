@@ -90,14 +90,16 @@ describe('typing awareness is opt-in', () => {
     expect(before).toMatch(/process\.platform === 'darwin' && this\.mode === 'awake' && settingsStore\.get\('inputAwarenessEnabled'\) === true/);
   });
 
-  it('the "hey clippy" listener is gated only by its setting (any platform, awake or asleep), default on', () => {
+  it('the "hey clippy" listener is macOS-only, gated by its setting (awake or asleep), default on', () => {
     expect(brain).toMatch(/typeToSummonEnabled: true,/);
     expect(html).toMatch(/<input type="checkbox" id="setting-type-to-summon" checked \/>/);
     const wakes = [...brain.matchAll(/this\.inputMonitor\.enableWake\(\)/g)];
     expect(wakes).toHaveLength(1);
     const before = brain.slice(Math.max(0, wakes[0].index! - 400), wakes[0].index!);
-    expect(before).toMatch(/const wake = settingsStore\.get\('typeToSummonEnabled'\) !== false;/);
+    expect(before).toMatch(/const wake = process\.platform === 'darwin' && settingsStore\.get\('typeToSummonEnabled'\) !== false;/);
     expect(before).toMatch(/\} else if \(wake\) \{\s*$/);
+    // Windows dropped it (owner 2026-12-03, #46): the Settings row is Mac-only.
+    expect(html).toMatch(/<div class="s-card" data-mac-only>\s*<div class="s-row s-row--inline">\s*<div class="s-row__main">\s*<div class="s-row__label">Say hey to summon/);
   });
 
   it('sleep keeps the wake listener: the sleep branch re-applies instead of disabling', () => {
