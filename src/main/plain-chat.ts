@@ -36,6 +36,11 @@ const DEICTIC = new Set([
   'screen', 'this', 'that', 'here', 'these', 'window', 'tab', 'page', 'app', 'file', 'folder', 'desktop',
   'clipboard', 'selected',
 ]);
+// Live information: the answer needs a lookup (a light turn would only escalate, one wasted turn).
+const LIVE_DATA = new Set([
+  'weather', 'forecast', 'temperature', 'news', 'headline', 'latest', 'price', 'stock', 'score', 'traffic',
+]);
+const LIVE_PHRASE_RE = /\bwhat\s+time\b|\btime\s+(?:is\s+it\s+)?in\b/i;
 const ACTION_PHRASE_RE = /\b(?:write|wrote|writing)\s+to\b|\blook(?:s|ed|ing)?\s+up\b|\bgo(?:es|ing)?\s+to\b|\bturn(?:s|ed|ing)?\s+(?:on|off)\b|\bmak(?:e|es|ing)\s+(?:me\s+)?(?:a|an|the|new|my)?\s*(?:new\s+)?(?:file|folder|document|doc|spreadsheet|presentation|note)s?\b/i;
 const URL_RE = /\bhttps?:\/\/|\bwww\.|\b[a-z0-9-]+\.(?:com|org|net|io|ai|app|dev|co|edu|gov|me|tv|ly|uk|de|fr|es|pt|br|in|us)\b/i;
 const PATH_RE = /(?:^|[\s"'(])(?:[a-z]:[\\/]|\\\\|~[\\/]|\.{1,2}[\\/]|\/(?:users|home|mnt|var|etc|tmp|opt|applications|volumes)\b)|\w\\\w/i;
@@ -101,14 +106,14 @@ export function isPlainChat(text: string, ctx: PlainChatContext = {}): boolean {
   if (ctx.attachedImage || ctx.pending || offeredAction(ctx.lastReply)) return false;
   if (isScreenQuestion(t)) return false;
   if (URL_RE.test(t) || PATH_RE.test(t) || FILE_EXT_RE.test(t)) return false;
-  if (ACTION_PHRASE_RE.test(t)) return false;
+  if (ACTION_PHRASE_RE.test(t) || LIVE_PHRASE_RE.test(t)) return false;
   if (NON_ASCII_LETTER_RE.test(t)) return false;
   const lower = t.toLowerCase();
   for (const raw of lower.match(/[a-z']+/g) ?? []) {
     const word = raw.replace(/'s$/, '').replace(/^'+|'+$/g, '');
     if (!word) continue;
     for (const c of stemCandidates(word)) {
-      if (ACTION_VERBS.has(c) || DEICTIC.has(c)) return false;
+      if (ACTION_VERBS.has(c) || DEICTIC.has(c) || LIVE_DATA.has(c)) return false;
     }
   }
   if (namesAny(lower, COMMON_APPS) || namesAny(lower, ctx.knownApps ?? [])) return false;

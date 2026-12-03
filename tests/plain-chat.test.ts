@@ -81,6 +81,12 @@ describe('isPlainChat — full', () => {
     expect(isPlainChat('yes', { lastReply: 'Should I open Outlook for you?' })).toBe(false);
   });
 
+  it('live information (weather, news, prices, time) is full', () => {
+    for (const t of ["what's the weather in Irvine today?", 'any news about the election', 'what time is it in Tokyo', 'bitcoin price', 'how did the Lakers score']) {
+      expect(isPlainChat(t)).toBe(false);
+    }
+  });
+
   it('a known app or an installed skill named in the message is full', () => {
     expect(isPlainChat('how is notion doing', { knownApps: ['notion'] })).toBe(false);
     expect(isPlainChat('how is notion doing', { knownApps: ['EXCEL.exe', 'ab'] })).toBe(true);
