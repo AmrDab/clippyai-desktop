@@ -1,3 +1,4 @@
+import { carryOrigin } from './bubble-origin';
 import { uiLang } from './lang';
 import * as telemetry from './telemetry';
 import { elapsedBucket } from './telemetry';
@@ -229,6 +230,11 @@ export function createWindow(): BrowserWindow {
   // the way back, so a clamped intermediate setBounds can't make Clippy
   // drift across the screen over repeated show/hide.
   let collapsedOrigin: { x: number; y: number } | null = null;
+  // Where the window was right after the last resize. If it has moved since
+  // (a drag, "Center on Screen", follow mode), collapsedOrigin moves with it;
+  // otherwise closing the bubble put Clippy back where he was before the drag.
+  let placedAt: { x: number; y: number } | null = null;
+  const notePlaced = (): void => { const [px, py] = win.getPosition(); placedAt = { x: px, y: py }; };
   // Which side the bubble body last rendered on, so we only message the
   // renderer when it actually flips.
   let currentSide: BubbleSide = 'above';
@@ -244,6 +250,7 @@ export function createWindow(): BrowserWindow {
     const [x, y] = win.getPosition();
     const [oldW, oldH] = win.getSize();
     const display = displayForWindow(win);
+    collapsedOrigin = carryOrigin(collapsedOrigin, placedAt, { x, y });
 
     if (state === 'collapsed') {
       // Restore the stored pre-expand origin verbatim. Falling back to the
@@ -257,6 +264,7 @@ export function createWindow(): BrowserWindow {
       log.debug('Bubble window collapse', { to: state, restored: origin, rect });
       win.setBounds(rect);
       collapsedOrigin = null;
+      placedAt = null;
       currentSize = state;
       setBubbleSide(win, 'above'); // collapsed sprite has no tail; reset for next open
       return;
@@ -293,6 +301,7 @@ export function createWindow(): BrowserWindow {
     const rect = clampRectToDisplay({ x: newX, y: newY, width: newW, height: newH }, display);
     log.debug('Bubble window resize', { from: currentSize, to: state, oldSize: [oldW, oldH], newSize: [newW, newH], side, rect });
     win.setBounds(rect);
+    notePlaced();
     currentSize = state;
     setBubbleSide(win, side);
   }
