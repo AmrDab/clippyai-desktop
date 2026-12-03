@@ -16,8 +16,16 @@ export function languageSample(history: readonly Turn[]): string {
   return texts.join(' / ').slice(0, SAMPLE_CHARS);
 }
 
-export function proactiveMessage(context: string, sample: string): string {
-  const screen = `Current screen:\n${context}`;
+/** Proactive tips named Mac keys (⌘⇧4, Cmd+Shift+T) to Windows users: the
+ *  tip request carried no hint the model acted on. Say it in the message. */
+function shortcutHint(platform?: string): string {
+  if (platform === 'win32') return '\n\nThe user is on Windows. Any keyboard shortcut in the tip must use Windows keys (Ctrl, Alt, Shift, Win). Never Cmd, ⌘ or Option.';
+  if (platform === 'darwin') return '\n\nThe user is on macOS. Any keyboard shortcut in the tip must use Mac keys (⌘, ⌥, ⌃, ⇧).';
+  return '';
+}
+
+export function proactiveMessage(context: string, sample: string, platform?: string): string {
+  const screen = `Current screen:\n${context}${shortcutHint(platform)}`;
   if (!sample) return screen;
   return `${screen}\n\nWrite the tip in the language the user writes to you in (not the language on screen). Their recent messages: «${sample}»`;
 }
