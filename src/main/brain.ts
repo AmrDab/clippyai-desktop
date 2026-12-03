@@ -2586,6 +2586,7 @@ export class Brain {
     force: boolean,
     lumiere: { wouldFire: boolean; p: number; costMult: number } | null,
     previousFingerprint: string,
+    previousSkipStreak: number,
   ): boolean {
     if (force || !LUMIERE_GATE || !lumiere) return false;
     const verdict = costVerdict(lumiere.costMult);
@@ -2594,6 +2595,9 @@ export class Brain {
       // The tip stays pending: the screen is "unseen" again, so the next
       // check (a quick retry below, or the regular interval) tries again.
       this.lastScreenFingerprint = previousFingerprint;
+      // The skip streak too: a force-fire held for typing must force again on
+      // the retry, or the unchanged screen skips it for five more intervals.
+      this.proactiveSkipStreak = previousSkipStreak;
       let retryInMs: number | null = null;
       if (!this.proactiveDeferTimer && shouldQuickRetry(this.proactiveDeferRetries)) {
         this.proactiveDeferRetries++;
@@ -2735,6 +2739,7 @@ export class Brain {
       if (forceFire) {
         log.info('Proactive.forceFire', { after_skip_streak: this.proactiveSkipStreak });
       }
+      const previousSkipStreak = this.proactiveSkipStreak;
       this.proactiveSkipStreak = 0;
       const previousFingerprint = this.lastScreenFingerprint;
       this.lastScreenFingerprint = fingerprint;
@@ -2775,7 +2780,7 @@ export class Brain {
         // One-way safety valve: only silences, never adds. wouldFire/p do NOT
         // gate here (under-calibrated) — only a clearly-elevated busy-state
         // cost suppresses. LUMIERE_GATE=false fully restores prior behavior.
-        if (this.holdForInterruptionCost(force, lumiere, previousFingerprint)) {
+        if (this.holdForInterruptionCost(force, lumiere, previousFingerprint, previousSkipStreak)) {
           return; // quiet now — typing defers to the next pause; a call / DND drops the tick
         }
         if (rule) {
@@ -2865,7 +2870,7 @@ export class Brain {
       // above. LUMIERE_GATE=false fully restores prior behavior.
       // Re-evaluated with the cost measured before the model call; if the
       // user started typing meanwhile the next tick's gate catches it.
-      if (this.holdForInterruptionCost(force, lumiere, previousFingerprint)) {
+      if (this.holdForInterruptionCost(force, lumiere, previousFingerprint, previousSkipStreak)) {
         return;
       }
 
