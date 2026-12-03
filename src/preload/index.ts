@@ -56,6 +56,10 @@ contextBridge.exposeInMainWorld('clippy', {
   onSpeak: (cb: (payload: { text: string; animate: string; tint?: 'info' | 'warning' | 'error' | 'success' }) => void) => {
     ipcRenderer.on('clippy-speak', (_e, payload) => cb(payload));
   },
+  // A streamed reply's text so far; '' clears it (brain.ts, faster replies).
+  onSpeakPartial: (cb: (payload: { taskId: string; text: string }) => void) => {
+    ipcRenderer.on('clippy-speak-partial', (_e, payload) => cb(payload));
+  },
 
   // feat/pricing-free-tier — capped free user hit the token cap. Carries the
   // worker's warm Clippy line; renderer shows it with an Upgrade affordance.

@@ -94,6 +94,8 @@ export class BubbleController {
   // before the user picked a button (approval prompt → treat as "no").
   private pendingDismiss: (() => void) | null = null;
   private chatHistory: ChatMessage[] = [];
+  /** A streamed reply is showing as live text (showPartial); its task, so a late clear of another task is ignored. */
+  private live: { taskId: string } | null = null;
   private showingHistory: boolean = false;
   // v0.12.3 — runtime-configurable auto-hide. 0 = manual / never auto-hide.
   private autoHideMs: number = DEFAULT_AUTO_HIDE_MS;
@@ -656,8 +658,54 @@ export class BubbleController {
   // Existing public API — kept backward compatible
   // ───────────────────────────────────────────────────────────────────
 
+  /**
+   * A streamed reply's text so far (main's clippy-speak-partial): shown as it
+   * arrives, swapped in place on every chunk (no typewriter), never in the
+   * history and never spoken. '' clears it. The reply itself comes through
+   * speak(), which replaces it.
+   */
+  showPartial(taskId: string, text: string): void {
+    if (!text) {
+      if (this.live?.taskId === taskId) this.showThinking(); // back to the working look; drops the live text
+      return;
+    }
+    const first = !this.live;
+    this.live = { taskId };
+    this.lastActivity = Date.now();
+    if (this.state === 'expanded') {
+      this.history.querySelector('.chat-thinking')?.remove();
+      let row = this.history.querySelector<HTMLElement>('.chat-live');
+      if (!row) {
+        row = document.createElement('div');
+        row.className = 'chat-msg chat-clippy chat-live';
+        this.history.appendChild(row);
+      }
+      const label = document.createElement('span');
+      label.className = 'chat-label';
+      label.textContent = 'Clippy';
+      row.replaceChildren(label, document.createTextNode(text));
+      this.history.scrollTop = this.history.scrollHeight;
+      if (first) { this.setTint('default'); this.show(); }
+      return;
+    }
+    if (first) {
+      this.showingHistory = false;
+      if (!this.pinned || this.state === 'compact') this.setState('standard');
+      this.setTint('default', { hint: true });
+      this.show();
+      this.actionsArea.classList.add('hidden');
+      this.actionsArea.innerHTML = '';
+      this.clearTypeTimer();
+      this.bubbleText.className = '';
+    }
+    this.bubbleText.textContent = text;
+  }
+
   speak(text: string, opts: { autoState?: BubbleState; tint?: BubbleTint; sticky?: boolean } = {}): void {
     this.fireDismiss();
+    // The live text of this reply is already on screen: swap, don't type it out again.
+    const wasLive = !!this.live;
+    this.live = null;
     this.chatHistory.push({ role: 'clippy', text, time: new Date() });
     this.showingHistory = false;
     // Pick a sane state if the caller didn't ask for one. Short tips →
@@ -684,12 +732,13 @@ export class BubbleController {
     if (this.state === 'expanded') {
       // Expanded panel uses the history view for replies. Re-render
       // history including this new message.
-      this.renderHistoryPanel(true);
+      this.renderHistoryPanel(!wasLive);
     } else {
       this.bubbleText.textContent = '';
       this.bubbleText.className = '';
       this.clearTypeTimer();
       if (hasMarkdown(text)) this.bubbleText.innerHTML = this.renderMarkdown(text); // same rendering as the chat panel
+      else if (wasLive) this.bubbleText.textContent = text;
       else this.typeOut(text);
     }
     // sticky = wait for the user (approval prompt); never auto-minimized.
@@ -709,6 +758,7 @@ export class BubbleController {
    */
   speakError(text: string, onRetry?: () => void): void {
     this.fireDismiss();
+    this.live = null;
     this.chatHistory.push({ role: 'clippy', text, time: new Date() });
     this.showingHistory = false;
     // Errors stay in whatever state we were in (don't escalate compact
@@ -766,6 +816,9 @@ export class BubbleController {
    * stays open and shows the ellipsis as a Clippy row.
    */
   showThinking(): void {
+    // A streamed reply's live text is gone the moment Clippy is thinking again.
+    this.live = null;
+    this.history.querySelector('.chat-live')?.remove();
     if (this.state !== 'expanded') { this.minimize(); return; }
     this.fireDismiss();
     this.showingHistory = false;

@@ -59,13 +59,21 @@ function capturePlan(platform: string): CtxPlan {
     : { kind: 'capture', windowMs: WINDOW_DEADLINE_MS, heavyMs: HEAVY_DEADLINE_MS };
 }
 
-/** `force` (the user asked about their screen) skips the cache and the timeout pause. */
-export function planCapture(state: CtxState, now: number, force = false, platform = 'win32'): CtxPlan {
+/**
+ * `force` (the user asked about their screen) skips the cache and the timeout pause.
+ * `light` (a plain-chat turn, plain-chat.ts): the active window only, no UIA/OCR
+ * dump (heavyMs 0). A screen question is never light, so `force` wins.
+ */
+export function planCapture(state: CtxState, now: number, force = false, platform = 'win32', light = false): CtxPlan {
   if (force) return capturePlan(platform);
   if (state.cache && now - state.cache.at <= CTX_CACHE_MS) return { kind: 'cached', cache: state.cache };
   if (now < state.pausedUntil) return { kind: 'skip' };
-  return capturePlan(platform);
+  const plan = capturePlan(platform);
+  return light && plan.kind === 'capture' ? { ...plan, heavyMs: 0 } : plan;
 }
+
+/** Below this, read_screen is not started at all (it could not finish). */
+export const MIN_HEAVY_MS = 200;
 
 /** Remaining time for the heavy dump given how long the window call took. */
 export function heavyBudgetMs(plan: { heavyMs: number; totalMs?: number }, windowElapsedMs: number): number {

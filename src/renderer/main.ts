@@ -182,6 +182,12 @@ async function init(): Promise<void> {
     currentRuleId = ruleId;
   });
 
+  // A streamed reply arriving: live text only (no voice, no history); the
+  // onSpeak above replaces it with the final reply.
+  window.clippy.onSpeakPartial?.(({ taskId, text }) => {
+    bubbleCtrl.showPartial(taskId, text || '');
+  });
+
   // feat/pricing-free-tier — a /v1/turn response carrying upgrade_cta:'power'
   // (free user hit the monthly token cap, or asked for automation that needs
   // Power). Show the worker's warm Clippy line WITH a "Get Power" button that

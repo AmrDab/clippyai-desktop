@@ -3,7 +3,7 @@ import {
   newCtxState, planCapture, recordOutcome, heavyBudgetMs, windowCallFailed, extractProcessName, raceDeadline,
   isScreenQuestion, formatScreenDump, formatOcrContext, SCREEN_Q_OCR_MS,
   CTX_CACHE_MS, PAUSE_AFTER_TIMEOUTS, PAUSE_MS, WINDOW_DEADLINE_MS, HEAVY_DEADLINE_MS, TOTAL_BUDGET_MS,
-  pickForegroundMacWindow, ocrTextInBounds, macTargetPidFor, MAC_DEADLINES, type MacWindowLike,
+  pickForegroundMacWindow, ocrTextInBounds, macTargetPidFor, MAC_DEADLINES, MIN_HEAVY_MS, type MacWindowLike,
 } from '../src/main/screen-context';
 
 describe('planCapture', () => {
@@ -44,6 +44,29 @@ describe('heavyBudgetMs', () => {
     expect(heavyBudgetMs(plan, 50)).toBe(HEAVY_DEADLINE_MS);
     expect(heavyBudgetMs(plan, TOTAL_BUDGET_MS - 300)).toBe(300);
     expect(heavyBudgetMs(plan, TOTAL_BUDGET_MS + 500)).toBe(0);
+  });
+});
+
+describe('light (plain-chat) turns', () => {
+  it('keep the window call but leave no time for read_screen', () => {
+    for (const platform of ['win32', 'darwin']) {
+      const plan = planCapture(newCtxState(), 1000, false, platform, true);
+      expect(plan.kind).toBe('capture');
+      if (plan.kind !== 'capture') continue;
+      expect(plan.windowMs).toBeGreaterThan(0);
+      expect(heavyBudgetMs(plan, 0)).toBeLessThan(MIN_HEAVY_MS);
+    }
+  });
+  it('only light turns skip it: a full turn and a screen question still read the screen', () => {
+    const full = planCapture(newCtxState(), 1000, false, 'win32', false);
+    expect(full.kind === 'capture' && heavyBudgetMs(full, 0) >= MIN_HEAVY_MS).toBe(true);
+    // A screen question is never light: force wins over light.
+    const screenQ = planCapture(newCtxState(), 1000, true, 'win32', true);
+    expect(screenQ.kind === 'capture' && screenQ.heavyMs >= MIN_HEAVY_MS).toBe(true);
+  });
+  it('a fresh full capture is still reused by a light turn', () => {
+    const s = recordOutcome(newCtxState(), 'ok', { text: 'Active: x', process: 'p', at: 10_000 }, 10_000);
+    expect(planCapture(s, 10_500, false, 'win32', true)).toMatchObject({ kind: 'cached' });
   });
 });
 
