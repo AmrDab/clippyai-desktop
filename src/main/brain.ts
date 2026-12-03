@@ -26,6 +26,7 @@ import { trimToBudget } from './history-budget';
 import { taskOutcomeFor, type TaskOutcome } from './task-outcome';
 import { isBareConsent } from './pass-request';
 import { languageSample, proactiveMessage } from './tip-language';
+import { costVerdict, shouldQuickRetry, awayCutoffMs, DEFER_RETRY_MS } from './proactive/gates';
 // v0.18.3 — static imports for local modules that brain.ts uses
 // lazily via require() elsewhere. Rollup's tree-shaker doesn't follow
 // dynamic require() calls reliably for ALL targets — empirically mail-
@@ -713,13 +714,8 @@ const LUMIERE_SHADOW = true;
  * restore prior behavior; shadow observation continues regardless.
  */
 const LUMIERE_GATE = true;
-/**
- * Interruption-cost multiplier at/above which a proactive fire is suppressed.
- * `lumiereCost.currentInterruptionCost(...)` returns ~1.0 when the user is free
- * and climbs when they're busy (DND, on a call, fullscreen, actively typing).
- * 1.3 = "meaningfully busy" — suppress only when the cost is clearly elevated.
- */
-const LUMIERE_COST_SUPPRESS = 1.3;
+// The suppress thresholds and the fire / defer / drop decision live in
+// proactive/gates.ts (pure, unit-tested).
 
 // ========== Brain class ==========
 
@@ -761,6 +757,11 @@ export class Brain {
   // filters. Per UX audit: users were going hours without proactive tips
   // because the screen-unchanged heuristic was always-on.
   private proactiveSkipStreak = 0;
+  // v0.24.16 — a tip held back because the user was mid-input is retried at
+  // the next pause instead of being dropped (see proactive/gates.ts).
+  private proactiveDeferRetries = 0;
+  private proactiveDeferTimer: NodeJS.Timeout | null = null;
+  private proactiveKickTimer: NodeJS.Timeout | null = null;
   // v0.16.0 — was 30. Per proactive-silence diagnostic: across 5 reports
   // including a 69-tick session, zero Proactive.forceFire events fired.
   // Threshold 30 × default 5-min interval = 2.5 hours of same-screen
@@ -2543,7 +2544,12 @@ export class Brain {
 
   private startLoop(): void {
     this.stopLoop();
-    setTimeout(() => this.proactiveCheck(), 2000);
+    // Tracked so stopLoop() can cancel it: every settings save restarts the
+    // loop, and untracked kicks stacked up (one extra tick per slider move).
+    this.proactiveKickTimer = setTimeout(() => {
+      this.proactiveKickTimer = null;
+      void this.proactiveCheck();
+    }, 2000);
     const interval = settingsStore.get('proactiveInterval');
     const cooldown = settingsStore.get('proactiveCooldownMs');
     const enabled = settingsStore.get('proactiveEnabled');
@@ -2565,6 +2571,48 @@ export class Brain {
       clearInterval(this.intervalId);
       this.intervalId = null;
     }
+    if (this.proactiveKickTimer) { clearTimeout(this.proactiveKickTimer); this.proactiveKickTimer = null; }
+    if (this.proactiveDeferTimer) { clearTimeout(this.proactiveDeferTimer); this.proactiveDeferTimer = null; }
+    this.proactiveDeferRetries = 0;
+  }
+
+  /**
+   * Interruption-cost gate shared by the rule path and the model path.
+   * Returns true when the tip must NOT be spoken now. On 'defer' (user is
+   * mid-input) the screen is marked unseen again and one retry is scheduled,
+   * so the tip lands at the next pause instead of being lost.
+   */
+  private holdForInterruptionCost(
+    force: boolean,
+    lumiere: { wouldFire: boolean; p: number; costMult: number } | null,
+    previousFingerprint: string,
+    previousSkipStreak: number,
+  ): boolean {
+    if (force || !LUMIERE_GATE || !lumiere) return false;
+    const verdict = costVerdict(lumiere.costMult);
+    if (verdict === 'fire') { this.proactiveDeferRetries = 0; return false; }
+    if (verdict === 'defer') {
+      // The tip stays pending: the screen is "unseen" again, so the next
+      // check (a quick retry below, or the regular interval) tries again.
+      this.lastScreenFingerprint = previousFingerprint;
+      // The skip streak too: a force-fire held for typing must force again on
+      // the retry, or the unchanged screen skips it for five more intervals.
+      this.proactiveSkipStreak = previousSkipStreak;
+      let retryInMs: number | null = null;
+      if (!this.proactiveDeferTimer && shouldQuickRetry(this.proactiveDeferRetries)) {
+        this.proactiveDeferRetries++;
+        retryInMs = DEFER_RETRY_MS;
+        this.proactiveDeferTimer = setTimeout(() => {
+          this.proactiveDeferTimer = null;
+          void this.proactiveCheck();
+        }, DEFER_RETRY_MS);
+      }
+      log.info('Proactive.deferred', { reason: 'user_mid_input', costMult: lumiere.costMult, quick_retries: this.proactiveDeferRetries, retry_in_ms: retryInMs });
+      return true;
+    }
+    this.proactiveDeferRetries = 0;
+    log.info('Proactive.filtered', { reason: 'lumiere_high_interruption_cost', costMult: lumiere.costMult, p: lumiere.p });
+    return true;
   }
 
   private async proactiveCheck(force = false): Promise<void> {
@@ -2651,7 +2699,9 @@ export class Brain {
       // is nobody to talk to: skip the spawn entirely. An idle machine
       // now costs zero process spawns.
       const idleMs = powerMonitor.getSystemIdleTime() * 1000;
-      if (!force && idleMs >= settingsStore.get('proactiveInterval')) {
+      // v0.24.16 — was `idleMs >= proactiveInterval`: with a 15 s interval a
+      // 15 s reading pause counted as "nobody here" and the tick was skipped.
+      if (!force && idleMs >= awayCutoffMs(settingsStore.get('proactiveInterval'))) {
         logGated('user_idle', { idle_s: Math.round(idleMs / 1000) });
         return;
       }
@@ -2689,7 +2739,9 @@ export class Brain {
       if (forceFire) {
         log.info('Proactive.forceFire', { after_skip_streak: this.proactiveSkipStreak });
       }
+      const previousSkipStreak = this.proactiveSkipStreak;
       this.proactiveSkipStreak = 0;
+      const previousFingerprint = this.lastScreenFingerprint;
       this.lastScreenFingerprint = fingerprint;
 
       // v0.20.0 "Lumiere" LIVE — the interruption-cost verdict is computed once
@@ -2728,9 +2780,8 @@ export class Brain {
         // One-way safety valve: only silences, never adds. wouldFire/p do NOT
         // gate here (under-calibrated) — only a clearly-elevated busy-state
         // cost suppresses. LUMIERE_GATE=false fully restores prior behavior.
-        if (!force && LUMIERE_GATE && lumiere && lumiere.costMult >= LUMIERE_COST_SUPPRESS) {
-          log.info('Proactive.filtered', { reason: 'lumiere_high_interruption_cost', costMult: lumiere.costMult, p: lumiere.p });
-          return; // stay quiet — user is in DND / a call / fullscreen / actively typing
+        if (this.holdForInterruptionCost(force, lumiere, previousFingerprint, previousSkipStreak)) {
+          return; // quiet now — typing defers to the next pause; a call / DND drops the tick
         }
         if (rule) {
           const text = suggestions.interpolate(rule.say, sctx);
@@ -2765,7 +2816,7 @@ export class Brain {
       // 200 tokens was too small — the model burned all tokens on thinking and
       // produced empty content. 800 gives room to think (~500) + tip (~50).
       const resp = await this.callTurn(
-        [{ role: 'user', parts: [{ text: proactiveMessage(context, languageSample(this.history)) }] }],
+        [{ role: 'user', parts: [{ text: proactiveMessage(context, languageSample(this.history), process.platform) }] }],
         // v0.16.0 — was 800. Per proactive-silence diagnostic: the
         // production model's thinking mode burns 700-1200 tokens reasoning
         // BEFORE producing a tip, pushing the response over budget. Server
@@ -2817,9 +2868,10 @@ export class Brain {
       // wouldFire/p do NOT gate (under-calibrated) — only a clearly-elevated
       // busy-state cost suppresses. Reuses the single per-tick verdict computed
       // above. LUMIERE_GATE=false fully restores prior behavior.
-      if (!force && LUMIERE_GATE && lumiere && lumiere.costMult >= LUMIERE_COST_SUPPRESS) {
-        log.info('Proactive.filtered', { reason: 'lumiere_high_interruption_cost', costMult: lumiere.costMult, p: lumiere.p });
-        return; // stay quiet — user is in DND / a call / fullscreen / actively typing
+      // Re-evaluated with the cost measured before the model call; if the
+      // user started typing meanwhile the next tick's gate catches it.
+      if (this.holdForInterruptionCost(force, lumiere, previousFingerprint, previousSkipStreak)) {
+        return;
       }
 
       this.recentProactiveMessages.push(reply);
