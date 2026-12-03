@@ -1,5 +1,5 @@
 import Store from 'electron-store';
-import { net, app } from 'electron';
+import { net, app, safeStorage } from 'electron';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
@@ -12,6 +12,8 @@ const GRACE_PERIOD_DAYS = 1; // 24h grace when API is temporarily unreachable
 
 interface LicenseStore {
   licenseKey: string;
+  /** safeStorage.encryptString(licenseKey) as base64. Preferred over the plaintext field above. */
+  licenseKeyEnc: string;
   plan: string;
   buddyName: string;
   ttsVoice: string;
@@ -52,6 +54,7 @@ interface LicenseStore {
 const store = new Store<LicenseStore>({
   defaults: {
     licenseKey: '',
+    licenseKeyEnc: '',
     plan: '',
     buddyName: 'Clippy',
     ttsVoice: '',
@@ -96,10 +99,48 @@ function getMachineFingerprint(): string {
   }
 }
 
+// ── License key at rest ──────────────────────────────────────────────
+// The license key is the bearer credential for the Clippy API, so it is kept
+// encrypted with Electron safeStorage (DPAPI on Windows, Keychain on macOS,
+// libsecret/kwallet on Linux). A key saved in plaintext by an older version is
+// moved over the first time it is read. When this machine cannot encrypt
+// (Linux without a keyring), it falls back to the plaintext field as before.
+
+function canEncrypt(): boolean {
+  try { return !!safeStorage && safeStorage.isEncryptionAvailable(); } catch { return false; }
+}
+
+function readKey(): string {
+  const enc = store.get('licenseKeyEnc');
+  if (enc && canEncrypt()) {
+    try { return safeStorage.decryptString(Buffer.from(enc, 'base64')); } catch { /* fall through */ }
+  }
+  const plain = store.get('licenseKey');
+  if (plain && canEncrypt()) writeKey(plain); // migrate a key saved by an older version
+  return plain;
+}
+
+function writeKey(key: string): void {
+  if (key && canEncrypt()) {
+    try {
+      store.set('licenseKeyEnc', safeStorage.encryptString(key).toString('base64'));
+      store.set('licenseKey', '');
+      return;
+    } catch { /* fall back to plaintext below */ }
+  }
+  store.set('licenseKeyEnc', '');
+  store.set('licenseKey', key);
+}
+
+/** True when a key is stored, even if it can't be decrypted right now (e.g. before app ready). */
+function hasStoredKey(): boolean {
+  return !!store.get('licenseKeyEnc') || !!store.get('licenseKey');
+}
+
 // ── Getters ──────────────────────────────────────────────────────────
 
 export function getLicenseKey(): string {
-  return store.get('licenseKey');
+  return readKey();
 }
 
 export function getPlan(): string {
@@ -151,7 +192,7 @@ export function getUsage(): { tokensUsed: number; tokensAllowed: number } {
 }
 
 export function isFirstRun(): boolean {
-  return !store.get('licenseKey');
+  return !hasStoredKey();
 }
 
 // ── License checks ───────────────────────────────────────────────────
@@ -170,13 +211,13 @@ const REVALIDATION_INTERVAL = 24 * 60 * 60 * 1000; // 24 hours
  * calls that after a true-return.
  */
 export function isLicensed(): boolean {
-  return !!store.get('licenseKey');
+  return hasStoredKey();
 }
 
 // ── Save / clear ─────────────────────────────────────────────────────
 
 export function saveLicense(key: string, plan: string, buddyName: string, ttsVoice: string): void {
-  store.set('licenseKey', key);
+  writeKey(key);
   store.set('plan', plan);
   store.set('buddyName', buddyName);
   store.set('ttsVoice', ttsVoice);
@@ -190,7 +231,7 @@ export function setPlan(plan: string): void {
 }
 
 export function clearLicense(): void {
-  store.set('licenseKey', '');
+  writeKey('');
   store.set('plan', '');
   store.set('validated', false);
   store.set('graceExpiry', 0);
@@ -260,7 +301,7 @@ export async function validateLicenseKey(key: string): Promise<ValidationResult>
       // API unreachable / 5xx / parse failure — only grant grace if a
       // key already exists in the store. Otherwise the caller is
       // validating a freshly-typed key and we have no fallback state.
-      const existingKey = store.get('licenseKey');
+      const existingKey = hasStoredKey();
       if (existingKey) {
         setGracePeriod();
         return { state: 'unreachable', plan: store.get('plan') || 'grace' };
@@ -327,7 +368,7 @@ export async function validateLicenseKey(key: string): Promise<ValidationResult>
  * OR a >24h gap between launches kicked the user back to onboarding.
  */
 export async function revalidateIfNeeded(): Promise<boolean> {
-  const key = store.get('licenseKey');
+  const key = readKey();
   if (!key) return false;
 
   const lastCheck = store.get('lastValidated');
