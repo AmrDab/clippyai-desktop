@@ -895,7 +895,7 @@ async function typeText(params: Record<string, unknown>): Promise<ToolResult> {
   // paste lands nothing in a text field) — put the file's contents on it.
   // v0.21 containment — the paste trick overwrote whatever the user had on
   // the clipboard. Snapshot it first and put it back after the paste.
-  const restoreClipboard = snapshotClipboardText();
+  const restoreClipboard = await snapshotClipboardText();
 
   if (process.platform === 'win32') {
     const tmpFile = path.join(os.tmpdir(), `clippy-type-${Date.now()}.txt`);
@@ -962,21 +962,24 @@ async function typeText(params: Record<string, unknown>): Promise<ToolResult> {
  * The restore waits briefly so the target app has finished reading the
  * pasted text before we swap the clipboard back.
  */
-function snapshotClipboardText(): () => Promise<void> {
+async function snapshotClipboardText(): Promise<() => Promise<void>> {
   let previous: string | null = null;
   try {
+    // Electron 44+: the clipboard module is Promise-based and availableFormats()
+    // is gone — the MIME types now come from the ClipboardItems.
     const { clipboard } = require('electron') as typeof import('electron');
-    const formats = clipboard.availableFormats();
+    const items = await clipboard.read();
+    const formats = items.flatMap((item) => [...item.types]);
     const hasText = formats.some((f) => f === 'text/plain' || f === 'text/html');
     const hasBinary = formats.some((f) => f.startsWith('image/') || /files|uri-list/i.test(f));
-    if (hasText && !hasBinary) previous = clipboard.readText();
+    if (hasText && !hasBinary) previous = await clipboard.readText();
   } catch { /* clipboard unavailable — nothing to restore */ }
   return async () => {
     if (previous === null) return;
     await new Promise((r) => setTimeout(r, CLIPBOARD_RESTORE_DELAY_MS));
     try {
       const { clipboard } = require('electron') as typeof import('electron');
-      clipboard.writeText(previous);
+      await clipboard.writeText(previous);
     } catch { /* best effort */ }
   };
 }
@@ -2053,7 +2056,7 @@ async function writeClipboard(params: Record<string, unknown>): Promise<ToolResu
   // clipboard API which is cross-platform (works natively on macOS).
   try {
     const { clipboard } = await import('electron');
-    const previous = clipboard.readText() || null;
+    const previous = (await clipboard.readText()) || null;
     // Only a reference goes into the args (they are summarised into the
     // activity log); the text itself stays in memory.
     if (previous) (params as Record<string, unknown>)._previousClipboardRef = rememberClipboard(previous);
