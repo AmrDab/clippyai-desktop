@@ -322,8 +322,8 @@ export class BubbleController {
     });
 
     // ── Auto-minimize ───────────────────────────────────────────────
-    // After bubbleAutoHideMs with no sign of use: no hover, no caret in the
-    // field, no draft, no task, no prompt waiting for an answer.
+    // After bubbleAutoHideMs with no sign of use: no hover, no typing, no draft
+    // in the field, no task, no prompt waiting for an answer.
     const touch = (): void => { this.lastActivity = Date.now(); };
     for (const ev of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'input'] as const) {
       this.bubble.addEventListener(ev, touch, { passive: true });
@@ -335,7 +335,6 @@ export class BubbleController {
         autoHideMs: this.autoHideMs,
         pinned: this.pinned,
         hover: this.bubble.matches(':hover'),
-        fieldFocused: document.hasFocus() && document.activeElement === this.input,
         draft: this.input.value,
         busy: this.working || this.isRecording() || this.recorder?.getState() === 'encoding',
         waitingForUser: this.sticky,

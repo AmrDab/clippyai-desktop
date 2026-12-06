@@ -26,7 +26,7 @@ vi.mock('child_process', async (orig) => {
 });
 
 import { executeTool, assessRisk } from '../src/main/tools';
-import { httpUrlOrNull } from '../src/main/security/net-guard';
+import { httpUrlOrNull, isDoubledScheme, browserInternalUrl } from '../src/main/security/net-guard';
 import { resetTaskTaint, taskReadSensitive, taskReadTexts, sensitiveReadOf, noteToolRan } from '../src/main/security/task-taint';
 import { carriedReadContent } from '../src/main/security/read-leak';
 
@@ -44,6 +44,9 @@ describe('httpUrlOrNull: http(s) only', () => {
     'C:\\Users\\me\\Downloads\\setup.exe',
     '\\\\attacker.example\\share\\x.exe',
     'mailto:a@b.example',
+    'https://edge://settings/privacy',
+    'http://chrome://extensions',
+    'edge://settings',
     '',
   ])('refuses %s', (u) => expect(httpUrlOrNull(u)).toBeNull());
 
@@ -55,6 +58,43 @@ describe('httpUrlOrNull: http(s) only', () => {
     ['www.youtube.com/watch?v=abc', 'https://www.youtube.com/watch?v=abc'],
     ['localhost:3000/app', 'https://localhost:3000/app'],
   ])('allows %s', (u, out) => expect(httpUrlOrNull(u)).toBe(out));
+});
+
+describe("a browser's own pages", () => {
+  it('spots a doubled scheme', () => {
+    expect(isDoubledScheme('https://edge://settings')).toBe(true);
+    expect(isDoubledScheme(' HTTPS://chrome://flags ')).toBe(true);
+    expect(isDoubledScheme('https://example.com/a?u=https://b.example')).toBe(false);
+    expect(isDoubledScheme('edge://settings')).toBe(false);
+  });
+
+  it.each([
+    ['edge://settings', 'msedge', 'edge://settings'],
+    ['EDGE://Settings/privacy', 'msedge', 'edge://settings/privacy'],
+    ['chrome://extensions/', 'chrome', 'chrome://extensions/'],
+    ['edge://settings/?search=cookies', 'msedge', 'edge://settings/?search=cookies'],
+    ['brave://history', 'brave', 'brave://history'],
+  ])('%s goes to %s', (raw, browser, url) => expect(browserInternalUrl(raw)).toEqual({ browser, url }));
+
+  it.each([
+    'edge://crash', 'chrome://kill', 'chrome://quit', 'edge://restart', 'edge://inducebrowsercrashforrealz',
+    "edge://settings' ; calc ; '", 'edge://settings/a b', 'edge://settings/$(calc)', 'edge://settings/`calc`',
+    'edge://settings/"x', 'edge://settings/../x', 'edge:settings', 'https://edge://settings', 'file://settings',
+  ])('refuses %s', (raw) => expect(browserInternalUrl(raw)).toBeNull());
+
+  it.each(['navigate_browser', 'browser_navigate', 'open_url'])('%s refuses https://edge://... and says nothing was opened', async (tool) => {
+    const r = await executeTool(tool, { url: 'https://edge://settings/privacy' });
+    expect(r.text).toMatch(/^\(error:BAD_URL\)/);
+    expect(r.text).toMatch(/Nothing was opened/);
+    expect(r.text).not.toMatch(/^Opened/);
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it.each(['navigate_browser', 'browser_navigate', 'open_url'])('%s refuses a crash page', async (tool) => {
+    const r = await executeTool(tool, { url: 'edge://crash' });
+    expect(r.text).toMatch(/^\(error:PAGE_NOT_ALLOWED\)/);
+    expect(openExternal).not.toHaveBeenCalled();
+  });
 });
 
 describe('navigate_browser / browser_navigate scheme allowlist', () => {

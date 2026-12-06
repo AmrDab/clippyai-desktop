@@ -20,8 +20,6 @@ export interface IdleState {
   autoHideMs: number;
   pinned: boolean;
   hover: boolean;
-  /** The text field has the caret and the window has focus. */
-  fieldFocused: boolean;
   draft: string;
   /** A task is running, or the mic is recording. */
   busy: boolean;
@@ -32,7 +30,7 @@ export interface IdleState {
 /** An open surface minimizes itself only when nothing shows the user is using it. */
 export function shouldAutoMinimize(s: IdleState): boolean {
   if (s.autoHideMs <= 0 || s.pinned) return false;
-  if (s.hover || s.fieldFocused || s.draft.trim() !== '' || s.busy || s.waitingForUser) return false;
+  if (s.hover || s.draft.trim() !== '' || s.busy || s.waitingForUser) return false;
   return s.idleMs >= s.autoHideMs;
 }
 
