@@ -32,6 +32,7 @@ export function isPingableHost(host: string): boolean {
 export function httpUrlOrNull(raw: string): string | null {
   let url = String(raw ?? '').trim();
   if (!url) return null;
+  if (isDoubledScheme(url)) return null;
   if (!/^[a-z][a-z0-9+.-]*:/i.test(url) || /^[\w.-]+:\d+(?:[/?#]|$)/.test(url)) {
     if (!/^(?:localhost|[\w-]+(?:\.[\w-]+)+)(?::\d+)?(?:[/?#]|$)/i.test(url)) return null;
     url = `https://${url}`;
@@ -42,4 +43,36 @@ export function httpUrlOrNull(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * "https://edge://settings": a second scheme where the host should be. It
+ * parses as a real https address (host "edge"), so the browser opens a dead
+ * page and the tool reports success. Never a real address.
+ */
+export function isDoubledScheme(raw: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:\/\/[a-z][a-z0-9+.-]*:\/\//i.test(String(raw ?? '').trim());
+}
+
+export type InternalBrowser = 'msedge' | 'chrome' | 'brave';
+const INTERNAL_SCHEMES: Record<string, InternalBrowser> = { edge: 'msedge', chrome: 'chrome', brave: 'brave' };
+// Pages a person opens by hand. Not the debug hosts (crash, kill, hang, quit,
+// restart...) that take the browser down.
+const INTERNAL_PAGES = new Set([
+  'settings', 'extensions', 'history', 'downloads', 'favorites', 'bookmarks', 'flags', 'version',
+  'newtab', 'help', 'apps', 'about', 'gpu', 'system', 'policy', 'management', 'password-manager', 'wallet',
+]);
+
+/**
+ * A browser's own page (edge://settings/privacy, chrome://extensions). No OS
+ * handler exists for these schemes, so they go to that browser's executable.
+ * The shape is strict because the address ends up on a command line.
+ */
+export function browserInternalUrl(raw: string): { browser: InternalBrowser; url: string } | null {
+  const m = /^(edge|chrome|brave):\/\/([a-z][a-z0-9-]*)((?:\/[A-Za-z0-9_.-]*)*)(\?[A-Za-z0-9_.=&%-]*)?$/i.exec(String(raw ?? '').trim());
+  if (!m) return null;
+  const scheme = m[1].toLowerCase();
+  const page = m[2].toLowerCase();
+  if (!INTERNAL_PAGES.has(page) || m[3].includes('..') || raw.length > 200) return null;
+  return { browser: INTERNAL_SCHEMES[scheme], url: `${scheme}://${page}${m[3]}${m[4] ?? ''}` };
 }

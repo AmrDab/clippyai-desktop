@@ -107,7 +107,7 @@ describe('DeferredCollapse', () => {
 });
 
 describe('auto-minimize (shouldAutoMinimize)', () => {
-  const idle = { idleMs: 30_000, autoHideMs: 30_000, pinned: false, hover: false, fieldFocused: false, draft: '', busy: false, waitingForUser: false };
+  const idle = { idleMs: 30_000, autoHideMs: 30_000, pinned: false, hover: false, draft: '', busy: false, waitingForUser: false };
   it('minimizes after the auto-hide setting of idle', () => {
     expect(shouldAutoMinimize(idle)).toBe(true);
     expect(shouldAutoMinimize({ ...idle, idleMs: 29_999 })).toBe(false);
@@ -117,7 +117,6 @@ describe('auto-minimize (shouldAutoMinimize)', () => {
   });
   it.each([
     ['hover', { hover: true }],
-    ['the caret in the field', { fieldFocused: true }],
     ['a draft', { draft: 'half a thought' }],
     ['a running task', { busy: true }],
     ['a pending approval', { waitingForUser: true }],

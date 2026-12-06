@@ -71,7 +71,7 @@ import { getCachedMailEnvironment, probeMailEnvironment } from './mail-env';
 import { searchSkills, getSkillScan, installSkill, classifySkillSafety } from './clawhub';
 import { shellBlockReason, isProtectedShellCwd } from './shell-guard';
 import { checkReadPath, judgeResolvedPath, canonicalGuardEnv, describePathBlock, type PathGuardEnv } from './security/path-guard';
-import { isPingableHost, httpUrlOrNull } from './security/net-guard';
+import { isPingableHost, httpUrlOrNull, isDoubledScheme, browserInternalUrl } from './security/net-guard';
 import { noteToolRan, taskReadSensitive, taskReadTexts, taskUserMessage, pendingTypedLine, taskId } from './security/task-taint';
 import { createReach, runFile, httpsDownload, lookupAll, loginRisk } from './reach';
 import { carriedReadContent } from './security/read-leak';
@@ -1785,9 +1785,69 @@ async function getDefaultBrowserProcessName(): Promise<string> {
   }
 }
 
+/** The browser window in front, or null when it is not `browser` showing a tab. */
+async function frontBrowserTab(browser: string): Promise<{ title: string } | null> {
+  try {
+    const w = JSON.parse((await getActiveWindow()).text) as { processName?: string; title?: string };
+    if (String(w.processName || '').toLowerCase() !== browser) return null;
+    const title = String(w.title || '');
+    // A tab's title ends " - <browser name>". A profile picker or dialog does not.
+    return / - /.test(title) ? { title } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Addresses the http(s) path must not see. A browser's own page
+ * (edge://settings) has no OS handler, and Edge ignores one given on its
+ * command line (it opens a blank tab), so it is typed into the address bar of
+ * a new tab. "https://edge://settings" is refused: it parses as a real https
+ * address, opens a dead page and used to report "Opened".
+ * Returns null when the address is neither, so the caller carries on.
+ */
+async function openSpecialAddress(rawUrl: string): Promise<ToolResult | null> {
+  if (isDoubledScheme(rawUrl)) {
+    return { text: `(error:BAD_URL) "${rawUrl.slice(0, 120)}" has two schemes and is not a real address. Nothing was opened. For a browser's own page pass it alone, e.g. edge://settings` };
+  }
+  const internal = browserInternalUrl(rawUrl);
+  if (!internal) {
+    return /^(edge|chrome|brave):/i.test(rawUrl.trim())
+      ? { text: "(error:PAGE_NOT_ALLOWED) I only open a browser's everyday pages (settings, extensions, history, downloads, favorites, bookmarks, flags, version). Nothing was opened." }
+      : null;
+  }
+  if (process.platform !== 'win32') {
+    return { text: `(error:UNSUPPORTED) ${internal.url} cannot be opened by address here. Nothing was opened. Focus the browser, press cmd+l, type the address and press Return.` };
+  }
+  try {
+    // No argument: a new tab in the running browser, or a new window.
+    await psCommand(`Start-Process -FilePath '${internal.browser}'`, { timeoutMs: 8000 });
+    let tab: { title: string } | null = null;
+    for (let i = 0; i < 8 && !tab; i++) {
+      await new Promise((r) => setTimeout(r, 400));
+      if (i === 3) { try { await focusWindow({ processName: internal.browser }); } catch { /* best-effort */ } }
+      tab = await frontBrowserTab(internal.browser);
+    }
+    // Never type an address into whatever else is in front.
+    if (!tab) return { text: `(error:FOCUS_FAILED) Could not bring a ${internal.browser} tab to the front, so ${internal.url} was not opened.` };
+    for (const step of [() => keyPress({ key: 'ctrl+l' }), () => typeText({ text: internal.url }), () => keyPress({ key: 'Return' })]) {
+      const r = await step();
+      if (/^\((?:error|key_press error|type_text error)/.test(r.text)) return { text: `(error:OPEN_FAILED) Could not open ${internal.url}: ${r.text.slice(0, 160)}` };
+    }
+    await new Promise((r) => setTimeout(r, 1200));
+    const after = await frontBrowserTab(internal.browser);
+    if (after && !/^new tab/i.test(after.title)) return { text: `Opened ${internal.url} (the tab now reads "${after.title.slice(0, 80)}")` };
+    return { text: `(error:NOT_VERIFIED) Typed ${internal.url} into ${internal.browser}, but the tab did not change. Check the screen before saying it opened.` };
+  } catch (err) {
+    return { text: `(error:OPEN_FAILED) Could not open ${internal.url}: ${(err instanceof Error ? err.message : String(err)).slice(0, 160)}` };
+  }
+}
+
 async function navigateBrowser(params: Record<string, unknown>): Promise<ToolResult> {
   const rawUrl = String(params.url || '');
   if (!rawUrl) return { text: '(no URL provided)' };
+  const special = await openSpecialAddress(rawUrl);
+  if (special) return special;
   // http(s) only: openExternal hands any other scheme (file:, ms-msdt:,
   // search-ms:, a UNC path) to whatever handler is installed.
   const url = httpUrlOrNull(rawUrl);
@@ -4272,6 +4332,8 @@ async function installSkillTool(params: Record<string, unknown>): Promise<ToolRe
 async function browserNavigate(params: Record<string, unknown>): Promise<ToolResult> {
   const rawUrl = String(params.url || '');
   if (!rawUrl) return { text: '(error:MISSING_URL) browser_navigate requires `url`.' };
+  const special = await openSpecialAddress(rawUrl);
+  if (special) return special;
   const url = httpUrlOrNull(rawUrl);
   if (!url) return { text: '(error:SCHEME_NOT_ALLOWED) browser_navigate only opens http:// and https:// addresses' };
   // Prefer mcp-chrome — drives the user's real signed-in browser. Tool name
@@ -5390,7 +5452,7 @@ const TOOL_MAP: Record<string, (params: Record<string, unknown>) => Promise<Tool
   github_create_issue: githubCreateIssue,
   github_get_pr: githubGetPr,
   github_list_issues: githubListIssues,
-  open_url: openUrl,
+  open_url: async (p) => (await openSpecialAddress(String(p.url || ''))) ?? openUrl(p),
   spotify_play_uri: spotifyPlayUri,
   // Tier 5 — clawdcursor fallback diagnostics
   clawd_status: clawdStatus,
