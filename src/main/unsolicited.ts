@@ -1,0 +1,32 @@
+/**
+ * unsolicited.ts — a line Clippy said on his own (a proactive tip, a rule
+ * suggestion such as "Want me to summarize yesterday's tabs and emails?").
+ *
+ * Those lines are shown in the bubble but are not part of the conversation
+ * history, so the model never saw them. A user who answers one ("yes") used to
+ * reach the model with nothing to refer to, and Clippy replied to an older
+ * message instead (report 2026-12-06). The brain keeps the last such line and
+ * tells the model about it on the next user message. Pure: no Electron imports.
+ */
+
+export interface Unsolicited {
+  text: string;
+  /** Date.now() when it was shown. */
+  at: number;
+}
+
+/** After this long the user's next message is no longer an answer to the line. */
+export const UNSOLICITED_TTL_MS = 10 * 60_000;
+const MAX_QUOTED_CHARS = 300;
+
+/** The line, if the user could still be answering it; else null. */
+export function freshUnsolicited(u: Unsolicited | null, now: number): string | null {
+  if (!u || !u.text.trim()) return null;
+  return now - u.at <= UNSOLICITED_TTL_MS ? u.text.trim() : null;
+}
+
+/** The note added to the user turn the model sees (never stored in history, never shown). */
+export function unsolicitedNote(line: string): string {
+  const quoted = line.replace(/\s+/g, ' ').replace(/"/g, "'").slice(0, MAX_QUOTED_CHARS);
+  return `\n\n[Just before this message you said to the user, unprompted: "${quoted}". If the message answers that (for example "yes" or "sure"), act on what you offered. If it is about something else, ignore this note.]`;
+}

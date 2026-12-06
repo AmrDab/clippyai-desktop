@@ -72,6 +72,7 @@ import { ToolLoopDetector, exemptFromRunawayGuard, notRunAfterFailure, failureSt
 import { AbortRegistry, abortableDelay } from './turn-abort';
 import { TurnStreamParser, type TurnStreamEvent } from './turn-stream';
 import { isPlainChat, type PlainChatContext } from './plain-chat';
+import { freshUnsolicited, unsolicitedNote, type Unsolicited } from './unsolicited';
 import * as telemetry from './telemetry';
 import Store from 'electron-store';
 import { createLogger, serializeErr, setCurrentTaskId, redactArgs, resultForLog } from './logger';
@@ -746,6 +747,8 @@ export class Brain {
   private static readonly HISTORY_MAX_MESSAGES = 120; // hard ceiling (file/RAM safety)
   private historyPath: string | null = null;
   private recentProactiveMessages: string[] = [];
+  /** The last tip / suggestion Clippy made on his own; the next user message may answer it (unsolicited.ts). */
+  private lastUnsolicited: Unsolicited | null = null;
   private static readonly MAX_PROACTIVE_HISTORY = 8;
   // v0.20.0 "Lumiere" SHADOW MODE — passive observation state for the
   // probabilistic scorer. Populated each proactive tick; feeds scorer
@@ -1428,8 +1431,12 @@ export class Brain {
       // use_computer tool, no screen dump. Never for a resumed task,
       // onboarding, a Power pass, BYOK (which ignores it), or an answer to
       // something Clippy asked; later steps of a task are always full.
+      // A tip or suggestion Clippy made on his own is not in the history
+      // (unsolicited.ts): the model is told about it once, on this message.
+      const tip = freshUnsolicited(this.lastUnsolicited, Date.now());
+      this.lastUnsolicited = null;
       let light = !resumed && !this.tutorialActive && !this.powerPassActive && !byokMod.isByokActive()
-        && isPlainChat(text, this.plainChatContext(text, busyAtStart));
+        && isPlainChat(text, this.plainChatContext(text, busyAtStart, tip));
 
       // One bounded capture (screen-context.ts): never blocks the turn for long, and
       // the active process comes from the same call (no second get_active_window).
@@ -1507,6 +1514,7 @@ export class Brain {
         ? `${text}\n\n${this.fenceScreenContext(screenContext, task_id)}`
         : text)
         + (screenMissed ? "\n\n[Screen capture didn't come through this time. Tell the user plainly you couldn't catch their screen just now and ask them to try again — don't say you have no way to see the screen.]" : '')
+        + (tip ? unsolicitedNote(tip) : '')
         // A light turn has no skill tools to point at.
         + (light ? '' : skillsPreamble);
 
@@ -1670,7 +1678,7 @@ export class Brain {
             const fullOk = !!screenContext && !screenContext.startsWith('<screen-context-');
             contents[contents.length - 1] = {
               role: 'user',
-              parts: [{ text: (fullOk ? `${text}\n\n${this.fenceScreenContext(screenContext, task_id)}` : text) + skillsPreamble }],
+              parts: [{ text: (fullOk ? `${text}\n\n${this.fenceScreenContext(screenContext, task_id)}` : text) + (tip ? unsolicitedNote(tip) : '') + skillsPreamble }],
             };
             step--;
             continue;
@@ -2877,6 +2885,7 @@ export class Brain {
               this.recentProactiveMessages.shift();
             }
             telemetry.noteProactive('shown');
+            this.lastUnsolicited = { text, at: Date.now() };
             log.info('Clippy.say', { text, animation: rule.animation, trigger: 'rule', rule_id: rule.id });
             this.emit('clippy-speak', { text, animate: rule.animation, ruleId: rule.id });
             this.noRepeatUntil = Date.now() + settingsStore.get('proactiveCooldownMs');
@@ -2956,6 +2965,7 @@ export class Brain {
         this.recentProactiveMessages.shift();
       }
       telemetry.noteProactive('shown');
+      this.lastUnsolicited = { text: reply, at: Date.now() };
       log.info('Clippy.say', { text: reply, animation: 'GetAttention', trigger: 'proactive' });
       this.emit('clippy-speak', { text: reply, animate: 'GetAttention' });
       // v0.12.3 — cooldown is now user-configurable via Settings → Brain →
@@ -3050,9 +3060,10 @@ ${typingLine}`;
   }
 
   /** What isPlainChat needs besides the text: Clippy's last reply (a question → follow-up), skills, known apps. */
-  private plainChatContext(text: string, pending: boolean): PlainChatContext {
+  private plainChatContext(text: string, pending: boolean, tip: string | null): PlainChatContext {
     const prev = this.history[this.history.length - 1];
-    const lastReply = prev?.role === 'model' ? stripReceiptNote(prev.parts.filter(isText).map((p) => p.text).join(' ')) : '';
+    // A tip Clippy just made on his own is the line the user is most likely answering.
+    const lastReply = tip ?? (prev?.role === 'model' ? stripReceiptNote(prev.parts.filter(isText).map((p) => p.text).join(' ')) : '');
     let skillNames: string[] = [];
     try {
       skillNames = skillRegistryMod.getInstalledSkillsForPrompt().flatMap((s) => [s.name, s.slug]).filter(Boolean);
