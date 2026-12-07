@@ -4783,7 +4783,8 @@ async function shortcutsExecute(params: Record<string, unknown>): Promise<ToolRe
   }
   const intent = String(params.intent || params.action || '');
   if (!intent) return { text: '(error:MISSING_INTENT) intent is required (e.g. "save document", "undo")' };
-  return await callClawdTool('shortcuts_execute', { intent }, 8_000);
+  // 15 s: the first call after a cold start measured 5.2 s (2026-12-07).
+  return await callClawdTool('shortcuts_execute', { intent }, 15_000);
 }
 
 async function excelWrite(params: Record<string, unknown>): Promise<ToolResult> {
