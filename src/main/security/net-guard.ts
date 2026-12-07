@@ -57,11 +57,13 @@ export function isDoubledScheme(raw: string): boolean {
 export type InternalBrowser = 'msedge' | 'chrome' | 'brave';
 const INTERNAL_SCHEMES: Record<string, InternalBrowser> = { edge: 'msedge', chrome: 'chrome', brave: 'brave' };
 // Pages a person opens by hand. Not the debug hosts (crash, kill, hang, quit,
-// restart...) that take the browser down.
+// restart...) that take the browser down, and not the pages that list saved
+// passwords or payment cards: those the user opens themselves.
 const INTERNAL_PAGES = new Set([
   'settings', 'extensions', 'history', 'downloads', 'favorites', 'bookmarks', 'flags', 'version',
-  'newtab', 'help', 'apps', 'about', 'gpu', 'system', 'policy', 'management', 'password-manager', 'wallet',
+  'newtab', 'help', 'apps', 'about', 'gpu', 'system', 'policy', 'management',
 ]);
+const SAVED_SECRETS_PATH = /\/(?:passwords?|payments?|wallet|autofill)(?:\/|$)/i;
 
 /**
  * A browser's own page (edge://settings/privacy, chrome://extensions). No OS
@@ -73,6 +75,6 @@ export function browserInternalUrl(raw: string): { browser: InternalBrowser; url
   if (!m) return null;
   const scheme = m[1].toLowerCase();
   const page = m[2].toLowerCase();
-  if (!INTERNAL_PAGES.has(page) || m[3].includes('..') || raw.length > 200) return null;
+  if (!INTERNAL_PAGES.has(page) || m[3].includes('..') || SAVED_SECRETS_PATH.test(m[3]) || raw.length > 200) return null;
   return { browser: INTERNAL_SCHEMES[scheme], url: `${scheme}://${page}${m[3]}${m[4] ?? ''}` };
 }

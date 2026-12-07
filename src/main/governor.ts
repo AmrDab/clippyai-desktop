@@ -163,13 +163,19 @@ const COMMAND_LINE = new RegExp(
     String.raw`|(?:[^\s"']*[\\/])?${COMMAND_HOSTS}(?:\.exe)?["']?\s+(?:[-/]\S|["']|\S*[\\/.:]\S)` + // powershell -c …, cmd /c …, mshta https://… (an argument, not "python tutorial")
     String.raw`|[^"'\r\n]*?[\\/][^"'\r\n\\/]*\.${RUNNABLE_EXT}["']?(?:\s|$)` + // a path to something runnable
     String.raw`|\S+\.${RUNNABLE_EXT}["']?\s+\S` +                             // thing.exe with arguments
+    String.raw`|(?:[^\s"']*[\\/])?cmd(?:\.exe)?/[ck](?![\w-])` +               // cmd/c … (no space before the switch)
+    String.raw`|%[^%\s]+%["']?\s+\S` +                                        // %COMSPEC% /c … (a program held in a variable, with arguments)
   ')', 'i');
 
 /** True when a submitted line would be run as a command by Explorer / Start / Run. */
 export function looksLikeCommandLine(line: string): boolean {
   const l = String(line ?? '').trim();
   if (!l) return false;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(l)) return false; // a URL
+  if (/^https?:\/\//i.test(l)) return false; // a web address
+  // file://host/share/x.exe and file:///C:/x.exe open (or run) a share or a
+  // local path, exactly like the path itself. Other schemes fall through to
+  // the command-line shapes below.
+  if (/^["']?file:/i.test(l)) return true;
   return COMMAND_LINE.test(l);
 }
 
