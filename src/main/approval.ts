@@ -308,7 +308,6 @@ const LABELS: Record<string, Label> = {
   stop_following: () => 'Stop following your cursor',
   // Delegation / skills / profile
   clawd_status: () => "Check the desktop helper's status",
-  clawd_task: R('task', (a) => `Hand off desktop task: ${s(a.task)}`),
   find_skill: R('query|intent', (a) => `Search ClawHub for a skill: ${q(a.query ?? a.intent)}`),
   install_skill: R('slug', (a) => `Install skill ${s(a.slug)}${has(a.version) ? ` version ${s(a.version)}` : ''}`),
   update_user_profile: (a) => (has(a.field) ? `Remember your ${s(a.field, 30).replace(/_/g, ' ')}` : 'Update your profile'),
@@ -318,7 +317,6 @@ const LABELS: Record<string, Label> = {
 /** First clause of the tool's TOOL_META description, braces dropped. */
 function fromDescription(tool: string): string | null {
   const d = (TOOL_META[tool]?.description ?? '')
-    .replace(/^L\d\s+LAST RESORT\s+—\s+/, '') // clawd_task's model-facing prefix
     .replace(/\s*\([^)]*\)/g, '');            // parenthetical asides
   const first = d.split(/(?<=[.;])\s|\s—\s/)[0].replace(/[{}]/g, '').replace(/[.;]$/, '').trim();
   return first ? cap(s(first, 100)) : null;

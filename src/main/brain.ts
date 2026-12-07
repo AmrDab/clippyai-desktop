@@ -3482,7 +3482,7 @@ ${typingLine}`;
       const cf = clawdFallbackMod;
       const mb = macBridgeMod;
       const m = mcpChromeMod;
-      return { clawd: cf.isClawdReady(), bridge: mb.isBridgeAvailable(), mcp_chrome: !!m.getMcpChromeStatus()?.ready, reach: process.platform === 'win32' || process.platform === 'darwin', selection: process.platform === 'win32' };
+      return { clawd: cf.isClawdAvailable(), bridge: mb.isBridgeAvailable(), mcp_chrome: !!m.getMcpChromeStatus()?.ready, reach: process.platform === 'win32' || process.platform === 'darwin', selection: process.platform === 'win32' };
     } catch { return {}; }
   }
 
@@ -3659,8 +3659,8 @@ ${typingLine}`;
       } catch { /* probe may not have run yet */ }
       // v0.20.0 — runtime capability report. The worker drops any tool whose
       // declared `requires` backend is reported false here, so the model is
-      // NEVER offered a tool it can't dispatch (e.g. clawd_task /
-      // shortcuts_execute when clawdcursor isn't running → no more
+      // NEVER offered a tool it can't dispatch (e.g. shortcuts_execute when
+      // clawdcursor can't be started here → no more
       // "reach for a dead tool, then give up"). General mechanism: add a new
       // backend-dependent tool, tag it `requires`, and it auto-gates here.
       // Lazy-require mirrors the mcp_chrome probe above and avoids import cycles.
@@ -3669,7 +3669,8 @@ ${typingLine}`;
         const cf = clawdFallbackMod;
         const mb = macBridgeMod;
         caps = {
-          clawd: cf.isClawdReady(),
+          // Bundled (or found on PATH): it starts on the first call that needs it.
+          clawd: cf.isClawdAvailable(),
           bridge: mb.isBridgeAvailable(),
           mcp_chrome: !!(mcp_chrome as { ready?: boolean } | undefined)?.ready,
           // Agent Reach tools (reach.ts): older apps do not have them, so the server offers them only on this flag.

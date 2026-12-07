@@ -106,7 +106,6 @@ describe('needsApproval — other tools are not relaxed', () => {
     ['install_skill', 'destructive_exec'],
     ['skill__foo', 'destructive_exec'],
     ['kill_process', 'destructive_exec'],
-    ['clawd_task', 'destructive_exec'],
     ['cdp_evaluate', 'destructive_exec'],
     ['http_request', 'destructive_web'],
     ['outlook_send_email', 'destructive_send'],
