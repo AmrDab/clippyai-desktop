@@ -130,9 +130,11 @@ const REMOTE_OR_SECRET: Rule[] = [
   // a network share, a loop or condition whose body is not at command
   // position, a command built from another command's output, a process
   // started through WMI, .NET called directly from PowerShell.
-  // Either slash, twice: //host/share works as well as \\host\share. Also
-  // \\?\UNC\host, host@SSL and host@port (WebDAV), and @ or a backquote in front.
-  { why: 'reaches a network share', re: rx(String.raw`(?:^|[\s"'=(,;&|@\x60])[\\/]{2}[\w.$@?-]+[\\/][^\s\\/]`) },
+  // Either slash, twice, then host and share: //host/share works as well as
+  // \\host\share, and so do \\?\UNC\host, host@SSL and host@port (WebDAV).
+  // Whatever stands in front (>, :, @, a quote) does not matter, except the
+  // middle of a path (a\\b), a drive (C:\\x) or a web address (https://x/y).
+  { why: 'reaches a network share', re: rx(String.raw`(?<!\w)(?<!\b(?:[a-z]|https?|wss?|s?ftp|git|ssh|s3|gs):)[\\/]{2}[^\s\\/]+[\\/][^\s\\/]`) },
   { why: 'loop or condition (the commands inside are not checked)', re: rx(CS + String.raw`(?:for|forfiles|if|foreach|while|do|switch)(?![\w-])`) },
   { why: 'loop or condition (the commands inside are not checked)', re: rx(String.raw`\|\s*(?:foreach-object|foreach|%)\s*\{`) },
   { why: 'runs a command held in a variable', re: rx(CS + String.raw`(?:(?:[&.]\s*)?(?:%{1,2}~?\w+%?|!\w+!)|[&.]\s*[$(])`) },

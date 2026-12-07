@@ -82,6 +82,7 @@ describe("a browser's own pages", () => {
     'edge://settings/"x', 'edge://settings/../x', 'edge:settings', 'https://edge://settings', 'file://settings',
     'edge://password-manager', 'edge://wallet', 'chrome://password-manager/passwords', 'edge://settings/passwords',
     'chrome://settings/payments', 'edge://settings/autofill/passwords', 'brave://settings/autofill',
+    'chrome://settings/passkeys', 'edge://settings/personalinfo', 'chrome://settings/addresses',
   ])('refuses %s', (raw) => expect(browserInternalUrl(raw)).toBeNull());
 
   it.each(['navigate_browser', 'browser_navigate', 'open_url'])('%s refuses https://edge://... and says nothing was opened', async (tool) => {

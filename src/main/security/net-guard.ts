@@ -63,7 +63,7 @@ const INTERNAL_PAGES = new Set([
   'settings', 'extensions', 'history', 'downloads', 'favorites', 'bookmarks', 'flags', 'version',
   'newtab', 'help', 'apps', 'about', 'gpu', 'system', 'policy', 'management',
 ]);
-const SAVED_SECRETS_PATH = /\/(?:passwords?|payments?|wallet|autofill)(?:\/|$)/i;
+const SAVED_SECRETS_PATH = /\/(?:passwords?|passkeys?|payments?|wallet|autofill|addresses|personalinfo)(?:\/|$)/i;
 
 /**
  * A browser's own page (edge://settings/privacy, chrome://extensions). No OS
