@@ -80,7 +80,13 @@ class CDPClient {
       return { ok: false, error: `Could not reach CDP discovery endpoint on port ${this.port}: ${msg}` };
     }
     if (targets.length === 0) {
-      return { ok: false, error: `No browser tabs found. Launch Edge/Chrome with --remote-debugging-port=${this.port}.` };
+      // The debug browser is running without a page. A hidden one started for
+      // a mail send stays up that way, and launching the browser again only
+      // joins that process: every connect then failed until it was killed
+      // (report 33934fe6). Open the tab here.
+      const tab = await this.openBlankTab().catch(() => null);
+      if (!tab) return { ok: false, error: `No browser tabs found. Launch Edge/Chrome with --remote-debugging-port=${this.port}.` };
+      targets = [tab];
     }
     // Prefer a real http(s) page over edge://newtab, etc.
     const preferred = targets.find((t) => t.url.startsWith('http')) ?? targets[0];
@@ -105,6 +111,13 @@ class CDPClient {
     const json = await this.httpGetJson('/json');
     if (!Array.isArray(json)) return [];
     return (json as DevToolsTarget[]).filter((t) => t.type === 'page' && !t.url.startsWith('chrome-extension://'));
+  }
+
+  /** PUT /json/new — open a blank tab in the debug browser. */
+  private async openBlankTab(): Promise<DevToolsTarget> {
+    const tab = (await this.httpGetJson('/json/new?about:blank', 'PUT')) as DevToolsTarget;
+    if (!tab || typeof tab.webSocketDebuggerUrl !== 'string') throw new Error('the browser did not open a tab');
+    return tab;
   }
 
   /** Switch to a tab whose URL OR title contains the substring. */
@@ -413,9 +426,9 @@ class CDPClient {
     else p.resolve(msg.result);
   }
 
-  private httpGetJson(path: string): Promise<unknown> {
+  private httpGetJson(path: string, method: 'GET' | 'PUT' = 'GET'): Promise<unknown> {
     return new Promise((resolve, reject) => {
-      const req = http.get({ host: '127.0.0.1', port: this.port, path, timeout: 3000 }, (res) => {
+      const req = http.request({ host: '127.0.0.1', port: this.port, path, method, timeout: 3000 }, (res) => {
         let body = '';
         res.on('data', (chunk) => (body += String(chunk)));
         res.on('end', () => {
@@ -424,7 +437,39 @@ class CDPClient {
       });
       req.on('error', reject);
       req.on('timeout', () => { req.destroy(new Error(`CDP /json timeout — is the browser launched with --remote-debugging-port=${this.port}?`)); });
+      req.end();
     });
+  }
+
+  /** The debug browser on this port, or null when none answers. */
+  async browserInfo(): Promise<{ headless: boolean; browserWs: string } | null> {
+    try {
+      const v = (await this.httpGetJson('/json/version')) as { 'User-Agent'?: string; webSocketDebuggerUrl?: string };
+      return { headless: /HeadlessChrome/i.test(v['User-Agent'] ?? ''), browserWs: v.webSocketDebuggerUrl ?? '' };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Ask the debug browser to exit (Browser.close) and wait for the port to go quiet. */
+  async closeBrowser(): Promise<boolean> {
+    const info = await this.browserInfo();
+    if (!info?.browserWs) return false;
+    await this.disconnect();
+    await new Promise<void>((resolve) => {
+      const ws = new WebSocket(info.browserWs);
+      const done = (): void => { try { ws.close(); } catch { /* ignore */ } resolve(); };
+      ws.on('open', () => ws.send(JSON.stringify({ id: 1, method: 'Browser.close' })));
+      ws.on('message', done);
+      ws.on('close', () => resolve());
+      ws.on('error', () => resolve());
+      setTimeout(done, 3000);
+    });
+    for (let i = 0; i < 20; i++) {
+      if (!(await this.browserInfo())) return true;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return false;
   }
 }
 

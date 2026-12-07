@@ -111,7 +111,7 @@ describe('summarizeArgs', () => {
       target: 'Place order', selector: '#buy', key: 'ctrl+s', x: 10, y: 20, command: 'dir', slug: 'foo', to: 'a@b.c',
       subject: 'Hi', title: 'T', filename: 'f.xlsx', from: 'a', to_path: 'b', input: 'in.zip', output: 'out', field: 'name',
     };
-    const TEXT_TOOLS = new Set(['type_text', 'smart_type', 'cdp_type', 'browser_type', 'write_clipboard', 'speak_text', 'replace_focused_text', 'generate_qrcode']);
+    const TEXT_TOOLS = new Set(['type_text', 'smart_type', 'cdp_type', 'browser_type', 'write_clipboard', 'speak_text', 'replace_focused_text', 'replace_selection', 'generate_qrcode']);
     const tools = Object.keys(TOOL_META);
     expect(tools.length).toBeGreaterThan(90);
     for (const tool of tools) {

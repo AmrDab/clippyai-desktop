@@ -1110,19 +1110,21 @@ function layer1() {
     fail('v0.14.2: double-TTS suppression', 'task_complete still always emits clippy-speak');
   }
 
-  // 300-char post-truncate in server turn.ts. Sibling-repo check — skip
+  // Reply length in server turn.ts: the prompt's 40-word cap, plus capReply as
+  // a backstop that never cuts mid-sentence (was a 300-char cut until
+  // 2026-12-07, report 33934fe6). Sibling-repo check — skip
   // (and PASS, since the client-side half is moot here) when the
   // clippyai-api repo isn't checked out beside ClippyMacOS.
   const apiTurnPath2 = path.join(ROOT, '..', 'clippyai-api', 'src', 'routes', 'turn.ts');
   if (fs.existsSync(apiTurnPath2)) {
     const apiTurnSrc = fs.readFileSync(apiTurnPath2, 'utf8');
-    const has300CharTruncate = /t\.length > 300/.test(apiTurnSrc) && /lastBoundary/.test(apiTurnSrc);
+    const hasReplyBackstop = /export function capReply/.test(apiTurnSrc) && /t = capReply\(t, writing\)/.test(apiTurnSrc) && !/t\.length > 300/.test(apiTurnSrc);
     // Prompt has the hard 40-word cap
     const has40WordCap = /HARD CAP: 40 words/.test(apiToolsSrc);
-    if (has300CharTruncate && has40WordCap) {
-      pass('v0.14.2: server-side 300-char post-truncate + prompt 40-word cap');
+    if (hasReplyBackstop && has40WordCap) {
+      pass('v0.14.2: prompt 40-word cap + server-side sentence-safe backstop (capReply)');
     } else {
-      fail('v0.14.2: verbosity cap', `300char=${has300CharTruncate}, 40word=${has40WordCap}`);
+      fail('v0.14.2: verbosity cap', `capReply=${hasReplyBackstop}, 40word=${has40WordCap}`);
     }
   } else {
     skip('v0.14.2: verbosity cap', 'clippyai-api not cloned next to ClippyMacOS');

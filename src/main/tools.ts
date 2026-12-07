@@ -39,7 +39,7 @@ import { TOOL_META, isToolSupportedOnPlatform } from './tool-meta';
 // void-X anchors, no `require()` at use site, no exceptions.
 import * as macBridge from './mac-bridge-native';
 import http from 'http';
-import { shell, app } from 'electron';
+import { shell, app, clipboard, type NativeImage } from 'electron';
 import { createLogger, serializeErr } from './logger';
 // Bundle-anchor class, 5th recurrence (0.24.7 Mac live test): a lazy require('./x')
 // of a module that is also imported statically elsewhere points at a chunk Rollup
@@ -106,6 +106,7 @@ import { formatWinScreen, formatMacScreen, type ScreenLines } from './screen-lin
 import { reportUiaClick, outcomeLine } from './click-report';
 import { parseForegroundSnapshot, pickUserWindow, activeWindowJson } from './foreground-pick';
 import { toSendKeys } from './sendkeys';
+import { copySelection, pasteOverSelection, isTerminalProcess, type SelectionDeps } from './selection';
 import { moveAcrossDevices } from './file-move';
 
 // ── Input sanitization (prevent PowerShell injection) ─────────────
@@ -2535,7 +2536,83 @@ async function getSelection(): Promise<ToolResult> {
       return { text: `(get_selection error: ${err instanceof Error ? err.message : String(err)})` };
     }
   }
-  return { text: '(get_selection is only available on macOS)' };
+  if (process.platform === 'win32') {
+    const res = await copySelection(winSelectionDeps());
+    if (res.ok) return { text: JSON.stringify({ hasSelection: true, selectedText: res.text, length: res.text.length, window: res.window }) };
+    if (res.code === 'NOTHING_SELECTED') return { text: JSON.stringify({ hasSelection: false, selectedText: '', length: 0 }) };
+    return { text: `(error:${res.code}) get_selection: ${res.detail ?? 'could not read the selection'}` };
+  }
+  return { text: '(get_selection is only available on Windows and macOS)' };
+}
+
+interface SavedClipboard { text: string; html: string; rtf: string; image: NativeImage | null }
+
+/** selection.ts on Windows: the user's window, SendKeys, Electron's clipboard. */
+function winSelectionDeps(): SelectionDeps {
+  return {
+    focusUserWindow: async () => {
+      try {
+        const { stdout } = await psScript('get-foreground-window.ps1', { ExcludeProcessId: process.pid }, { timeoutMs: 5000, idempotent: true });
+        const snap = parseForegroundSnapshot(stdout.trim());
+        const picked = snap ? pickUserWindow(snap, process.pid) : null;
+        if (!picked) return { ok: false, error: 'no app window found' };
+        if (isTerminalProcess(picked.processName)) {
+          return { ok: false, error: 'the user is in a terminal, where Ctrl+C can stop a running program. Ask them to copy the text, then use read_clipboard' };
+        }
+        const focused = await focusWindow({ processId: picked.processId });
+        if (focused.text.startsWith('(error')) return { ok: false, error: focused.text };
+        return { ok: true, title: picked.title };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    pressKey: async (combo) => {
+      try { userTakeover.noteClippyInputFor('key_press', 3000); } catch { /* no task running */ }
+      const res = await keyPress({ key: combo });
+      return res.text.startsWith('(') ? { ok: false, error: res.text } : { ok: true };
+    },
+    clipboard: {
+      save: (): SavedClipboard => {
+        const image = clipboard.readImage();
+        return { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(), image: image.isEmpty() ? null : image };
+      },
+      restore: (saved) => {
+        const s = saved as SavedClipboard;
+        if (!s.text && !s.html && !s.rtf && !s.image) { clipboard.clear(); return; }
+        clipboard.write({ text: s.text, html: s.html, rtf: s.rtf, ...(s.image ? { image: s.image } : {}) });
+      },
+      readText: () => clipboard.readText(),
+      writeText: (t) => clipboard.writeText(t),
+      clear: () => clipboard.clear(),
+    },
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  };
+}
+
+/**
+ * Paste new text over the selection get_selection just read (a grammar fix,
+ * a rewrite). Only when that same text is still selected. Windows.
+ */
+async function replaceSelection(params: { text?: unknown }): Promise<ToolResult> {
+  const text = typeof params.text === 'string' ? params.text : '';
+  if (!text) return { text: '(error:BAD_INPUT) replace_selection requires "text" — the replacement text' };
+  if (process.platform !== 'win32') return { text: '(error:PLATFORM_UNSUPPORTED) replace_selection is Windows-only' };
+  const res = await pasteOverSelection(winSelectionDeps(), text);
+  if (res.ok) {
+    return {
+      text: `Pasted ${text.length} chars over the ${res.replaced} selected in "${res.window ?? 'the window'}" (the user can undo with Ctrl+Z)`,
+      receipt: makeReceipt('replace_selection', 'unverified', true, { window: res.window, replaced: res.replaced, pasted: text.length }, 'keyboard'),
+    };
+  }
+  const why: Record<string, string> = {
+    NO_SELECTION_READ: 'call get_selection first; only text it has read is replaced',
+    SELECTION_CHANGED: 'the highlighted text is no longer what get_selection read. Nothing was pasted. Call get_selection again',
+    NOTHING_SELECTED: 'nothing is highlighted any more. Nothing was pasted. Ask the user to highlight the text again',
+  };
+  return {
+    text: `(error:${res.code}) replace_selection: ${why[res.code] ?? res.detail ?? 'failed'}`,
+    receipt: makeReceipt('replace_selection', 'error', false, { reason: res.code }, 'keyboard'),
+  };
 }
 
 // ── COM Automation Tools ─────────────────────────────────────────
@@ -5040,6 +5117,12 @@ async function cdpConnect(params: Record<string, unknown>): Promise<ToolResult> 
   // spawnCdpBrowser and are unaffected by this default.
   const visible = params.visible !== false;
   const client = getCdpClient();
+  // A hidden browser left by a mail send still holds the port. Attaching to it
+  // would run this task where the user cannot see it, so it is replaced.
+  if (visible && (await client.browserInfo())?.headless) {
+    const closed = await client.closeBrowser();
+    log.info('cdp_connect: closed the hidden debug browser to open a visible one', { closed });
+  }
   let result = await client.connect();
   if (!result.ok) {
     // Try to spawn a browser with CDP enabled, then retry. Headless
@@ -5350,6 +5433,7 @@ const TOOL_MAP: Record<string, (params: Record<string, unknown>) => Promise<Tool
   get_focused_element: getFocusedElement,
   get_selection: getSelection,
   replace_focused_text: replaceFocusedText,
+  replace_selection: replaceSelection,
   focus_window: focusWindow,
   open_app: openApp,
   desktop_screenshot: desktopScreenshot,
@@ -5581,6 +5665,7 @@ const INPUT_GENERATING_TOOLS = new Set([
   'cdp_click', 'cdp_type', 'cdp_scroll', 'cdp_select_option',
   'browser_click', 'browser_type',
   'write_clipboard', 'set_field_value', 'replace_focused_text',
+  'get_selection', 'replace_selection',
   'invoke_element', 'focus_element',
 ]);
 

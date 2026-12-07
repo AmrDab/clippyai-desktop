@@ -295,6 +295,7 @@ const LABELS: Record<string, Label> = {
   smart_type: (a) => `Type ${textPhrase(a.text, a.target)}${into(a.target)}`,
   type_text: (a) => `Type ${textPhrase(a.text)}`,
   replace_focused_text: (a) => `Replace the focused field's text with ${textPhrase(a.value ?? a.text)}`,
+  replace_selection: (a) => `Replace the text you selected with ${textPhrase(a.text)}`,
   key_press: R('key|combo', (a) => `Press ${s(a.key ?? a.combo, 30)}`),
   mouse_click: R('x y', (a) => `${a.button === 'right' ? 'Right-click' : Number(a.count) === 2 ? 'Double-click' : 'Click'} at ${at(a)}`),
   mouse_double_click: R('x y', (a) => `Double-click at ${at(a)}`),

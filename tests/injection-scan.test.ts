@@ -36,3 +36,28 @@ describe('injection-scan bidi rule', () => {
     expect(bidi('⁨a\nb⁩')).toHaveLength(1);
   });
 });
+
+const zw = (t: string) => scanForInjection(t).findings.filter((f) => f.kind === 'zwsp');
+const Z = String.fromCharCode(0x200b);
+
+describe('injection-scan zero-width rule', () => {
+  // Edge puts a zero-width space in its own name in every window title.
+  const edgeTitles = (n: number) =>
+    Array.from({ length: n }, (_, i) => `"Tab ${i} - Personal - Microsoft${Z} Edge" (msedge)`).join('; ');
+
+  it('does not flag a screen with many Edge windows (report 8a94a601)', () => {
+    expect(zw(edgeTitles(4))).toEqual([]);
+    expect(zw(edgeTitles(12))).toEqual([]);
+    expect(scanForInjection(edgeTitles(12)).clean).toBe(true);
+  });
+  it('still flags scattered zero-width characters next to Edge titles', () => {
+    expect(zw(`${edgeTitles(4)} p${Z}a${Z}y${Z}l${Z}oad`)).toHaveLength(1);
+  });
+  it('still flags a zero-width burst, also right after the Edge name', () => {
+    expect(zw(`Hello${Z}${Z} world`)[0].confidence).toBe('high');
+    expect(zw(`Microsoft${Z}${Z} Edge`)[0].confidence).toBe('high');
+  });
+  it('only the exact Edge name is let through', () => {
+    expect(zw(Array.from({ length: 4 }, () => `Microsoft${Z} Word`).join('; '))).toHaveLength(1);
+  });
+});

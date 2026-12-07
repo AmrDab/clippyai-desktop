@@ -3482,7 +3482,7 @@ ${typingLine}`;
       const cf = clawdFallbackMod;
       const mb = macBridgeMod;
       const m = mcpChromeMod;
-      return { clawd: cf.isClawdReady(), bridge: mb.isBridgeAvailable(), mcp_chrome: !!m.getMcpChromeStatus()?.ready, reach: process.platform === 'win32' || process.platform === 'darwin' };
+      return { clawd: cf.isClawdReady(), bridge: mb.isBridgeAvailable(), mcp_chrome: !!m.getMcpChromeStatus()?.ready, reach: process.platform === 'win32' || process.platform === 'darwin', selection: process.platform === 'win32' };
     } catch { return {}; }
   }
 
@@ -3674,6 +3674,8 @@ ${typingLine}`;
           mcp_chrome: !!(mcp_chrome as { ready?: boolean } | undefined)?.ready,
           // Agent Reach tools (reach.ts): older apps do not have them, so the server offers them only on this flag.
           reach: process.platform === 'win32' || process.platform === 'darwin',
+          // get_selection + replace_selection (selection.ts): Windows only for now.
+          selection: process.platform === 'win32',
         };
       } catch { /* non-fatal — omit caps; worker keeps full catalog (no regression) */ }
       // v0.18.1 — prune stale screenshots from history before serialize.

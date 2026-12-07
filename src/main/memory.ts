@@ -207,6 +207,7 @@ function describeAction(a: { name: string; args: Record<string, unknown> }): str
     case 'apple_mail_send_email':      return `Send Apple Mail email to ${a.args.to || ''}`.trim();
     case 'apple_calendar_create_event': return `Create Calendar event "${a.args.title || ''}"`;
     case 'replace_focused_text':       return `Replace text in focused field`;
+    case 'replace_selection':          return `Replace the selected text`;
     case 'create_reminder': return `Create reminder`;
     // Legacy Windows COM tools — retained so any workflow recorded on the
     // Windows build still renders a readable label after a profile import.

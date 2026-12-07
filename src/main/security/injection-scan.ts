@@ -65,6 +65,7 @@ const BIDI_RE = /[‪-‮⁦-⁩]/;
 // suspicious padding/obfuscation.
 const ZW_RE = /[​-‍﻿]/g;
 const ZW_BURST_RE = /[​-‍﻿]{2,}/;
+const EDGE_TITLE_RE = /Microsoft\u200b Edge/g;
 
 // ---------------------------------------------------------------------------
 // 3. Base64 blobs that decode to instruction-override text
@@ -399,7 +400,12 @@ export function scanForInjection(text: string): ScanResult {
   }
 
   // 2. Zero-width burst
-  const zwBurst = ZW_BURST_RE.exec(text);
+  // Edge writes its own name with a zero-width space ("Microsoft\u200b Edge")
+  // in every window title. Four Edge windows in the screen text used to trip
+  // the scattered-ZW rule on a clean screen (report 8a94a601), so that exact
+  // name is read as plain text. Same length, so positions still line up.
+  const zwText = text.replace(EDGE_TITLE_RE, 'Microsoft  Edge');
+  const zwBurst = ZW_BURST_RE.exec(zwText);
   if (zwBurst) {
     findings.push({
       kind: 'zwsp',
@@ -410,9 +416,9 @@ export function scanForInjection(text: string): ScanResult {
   } else {
     // Many scattered ZW chars (>=4 over the whole text) is also
     // suspicious even without a tight burst.
-    const allZw = text.match(ZW_RE);
+    const allZw = zwText.match(ZW_RE);
     if (allZw && allZw.length >= 4) {
-      const firstZw = text.search(ZW_RE);
+      const firstZw = zwText.search(ZW_RE);
       findings.push({
         kind: 'zwsp',
         confidence: 'medium',
