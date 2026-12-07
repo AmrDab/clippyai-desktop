@@ -62,6 +62,16 @@ export function overlayReason(w: Pick<WinCandidate, 'exStyle' | 'style' | 'bound
   return null;
 }
 
+/**
+ * Always on top, no title bar, no taskbar button: a panel that leads the
+ * Z-order whether or not the user was in it (a notch dropdown that takes
+ * clicks, so overlayReason lets it through). A full-screen player has the
+ * same styles; it differs by covering the windows under it.
+ */
+const floats = (w: WinCandidate): boolean =>
+  has(w.exStyle >>> 0, WS_EX_TOPMOST) && !has(w.exStyle >>> 0, WS_EX_APPWINDOW) && !has(w.style >>> 0, WS_CAPTION);
+const area = (w: WinCandidate): number => w.bounds.width * w.bounds.height;
+
 const isOwn = (w: WinCandidate, ownPid: number): boolean => w.processId === ownPid;
 const usable = (w: WinCandidate, ownPid: number): boolean =>
   w.processId !== 0 && !isOwn(w, ownPid) && !w.minimized && w.bounds.width > 0 && w.bounds.height > 0 && overlayReason(w) === null;
@@ -69,7 +79,8 @@ const usable = (w: WinCandidate, ownPid: number): boolean =>
 /**
  * The window the user is on:
  *   1. the foreground window, unless it is Clippy's own or an overlay;
- *   2. else the first real app window (titled) down the Z-order;
+ *   2. else the first real app window (titled) down the Z-order, looking
+ *      past a floating panel to the larger app under it;
  *   3. else the foreground window anyway, if it is not Clippy's own (better
  *      an odd window than none);
  *   4. else null.
@@ -77,7 +88,12 @@ const usable = (w: WinCandidate, ownPid: number): boolean =>
 export function pickUserWindow(snap: ForegroundSnapshot, ownPid: number): WinCandidate | null {
   const fg = snap.candidates.find((w) => w.handle === snap.foreground);
   if (fg && usable(fg, ownPid)) return fg;
-  const next = snap.candidates.find((w) => usable(w, ownPid) && w.title.trim().length > 0);
+  const titled = snap.candidates.filter((w) => usable(w, ownPid) && w.title.trim().length > 0);
+  const next = titled[0];
+  if (next && floats(next)) {
+    const under = titled.find((w) => !floats(w));
+    if (under && area(under) > area(next)) return under;
+  }
   if (next) return next;
   return fg && !isOwn(fg, ownPid) ? fg : null;
 }

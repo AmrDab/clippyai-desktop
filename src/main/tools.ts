@@ -2559,6 +2559,8 @@ function winSelectionDeps(): SelectionDeps {
         if (isTerminalProcess(picked.processName)) {
           return { ok: false, error: 'the user is in a terminal, where Ctrl+C can stop a running program. Ask them to copy the text, then use read_clipboard' };
         }
+        // Already in front (the second step of a read-then-replace): leave it be.
+        if (snap && snap.foreground === picked.handle) return { ok: true, title: picked.title };
         const focused = await focusWindow({ processId: picked.processId });
         if (focused.text.startsWith('(error')) return { ok: false, error: focused.text };
         return { ok: true, title: picked.title };

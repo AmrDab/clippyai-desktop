@@ -41,6 +41,23 @@ describe('pickUserWindow', () => {
   it('the bug: Clippy in front, a notch overlay next in Z-order → the mail app, not the overlay', () => {
     expect(pickUserWindow({ foreground: CLIPPY.handle, candidates: ALL }, OWN)).toBe(MAIL);
   });
+  // 2026-12-07: the notch app now takes clicks (no WS_EX_NOACTIVATE), so it is
+  // no longer an overlay by its styles, but it still leads the Z-order always.
+  const NOTCH_PANEL = w(10, 'Notcho', 78692, 0x00200008, 0x14020000, [1112, 0, 1620, 990], 'Notcho');
+  const DOC = w(11, 'msedge', 47700, 0x00200100, 0x16cf0000, [35, 639, 2928, 1221], 'Untitled document - Google Docs');
+  it('Clippy in front, a floating always-on-top panel next: the larger app under it', () => {
+    expect(pickUserWindow({ foreground: CLIPPY.handle, candidates: [CLIPPY, NOTCH_PANEL, TASKBAR, DOC, MAIL] }, OWN)).toBe(DOC);
+  });
+  it('the floating panel is still picked when the user is in it, or when nothing larger is under it', () => {
+    expect(pickUserWindow({ foreground: NOTCH_PANEL.handle, candidates: [CLIPPY, NOTCH_PANEL, DOC] }, OWN)).toBe(NOTCH_PANEL);
+    const small = w(12, 'calc', 960, 0x00000100, 0x14cf0000, [0, 0, 400, 600], 'Calculator');
+    expect(pickUserWindow({ foreground: CLIPPY.handle, candidates: [CLIPPY, NOTCH_PANEL, small] }, OWN)).toBe(NOTCH_PANEL);
+    expect(pickUserWindow({ foreground: CLIPPY.handle, candidates: [CLIPPY, NOTCH_PANEL] }, OWN)).toBe(NOTCH_PANEL);
+  });
+  it('a frameless full-screen player on top stays the user window', () => {
+    const player = w(13, 'player', 970, 0x00000008, 0x96000000, [0, 0, 3840, 2400], 'Movie');
+    expect(pickUserWindow({ foreground: CLIPPY.handle, candidates: [CLIPPY, player, MAIL] }, OWN)).toBe(player);
+  });
   it('a real app in the foreground is taken as is', () => {
     expect(pickUserWindow({ foreground: EDGE.handle, candidates: ALL }, OWN)).toBe(EDGE);
   });

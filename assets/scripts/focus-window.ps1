@@ -102,6 +102,10 @@ try {
 
             public static bool ForceForeground(IntPtr hwnd) {
                 IntPtr foreWnd = GetForegroundWindow();
+                // Already in front: nothing to win. The Alt tap below would land
+                // in the target itself and move the keyboard to its menu bar
+                // (Edge, Office), dropping the user's text selection.
+                if (foreWnd == hwnd) return true;
                 uint foreThread = GetWindowThreadProcessId(foreWnd, IntPtr.Zero);
                 uint curThread = GetCurrentThreadId();
 
