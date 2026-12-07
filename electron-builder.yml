@@ -81,6 +81,14 @@ win:
       filter:
         - "*.exe"
         - "*.dll"
+    # clawdcursor 2.4.0, the Tier-5 desktop fallback (~47 MB, built by
+    # scripts/vendor-clawdcursor.js). src/main/clawd-fallback.ts runs it from
+    # process.resourcesPath/clawdcursor with ClippyAI.exe itself as Node, so
+    # the user installs nothing. Copied as a folder so win.sign covers the
+    # .exe files inside (clipboardy's two clipboard helpers); the .node and
+    # .dll files are not signed (signDlls is off), same as whisper's DLLs.
+    - from: vendor/clawdcursor
+      to: clawdcursor
     # The "hey clippy" keyboard monitor (native/clippy-input-monitor-win) is
     # not shipped on Windows since 0.24.16: the wake phrase is macOS-only
     # (#46). To bring it back, copy it as a folder + filter like whisper above

@@ -909,25 +909,28 @@ function layer1() {
   }
 
   // ────────── v0.13.0 email-dispatcher + new tools ──────────
-  // outlookSendEmail is now a dispatcher across all 6 paths
+  // outlookSendEmail is a dispatcher across the mail paths. Its old last step
+  // (clawdcursor's submit_task) is gone: clawdcursor 2.x has no agent loop.
   const dispatchBlock = toolsSrcNow.match(/async function outlookSendEmail[\s\S]*?\nasync function outlookWebSendEmailTool/);
   const dispatchBody = dispatchBlock ? dispatchBlock[0] : '';
   const hasOlkDirect = /olk-send-email-direct\.ps1/.test(dispatchBody);
   const hasWebRecipe = /outlookWebSendEmail\(/.test(dispatchBody);
   const hasGmailRecipe = /gmailWebSendEmail\(/.test(dispatchBody);
-  const hasClawdFallback = /submitClawdTask/.test(dispatchBody);
-  if (hasOlkDirect && hasWebRecipe && hasGmailRecipe && hasClawdFallback) {
-    pass('v0.13.0: outlookSendEmail dispatcher wires COM + olk-mailto + olk-direct + web recipes + clawd-task fallback');
+  const hasClawdTask = /submitClawdTask|clawd-task/.test(dispatchBody);
+  if (hasOlkDirect && hasWebRecipe && hasGmailRecipe && !hasClawdTask) {
+    pass('v0.13.0: outlookSendEmail dispatcher wires COM + olk-mailto + olk-direct + web recipes (no clawd-task step)');
   } else {
-    fail('v0.13.0: dispatcher', `olk-direct=${hasOlkDirect}, web=${hasWebRecipe}, gmail=${hasGmailRecipe}, clawd=${hasClawdFallback}`);
+    fail('v0.13.0: dispatcher', `olk-direct=${hasOlkDirect}, web=${hasWebRecipe}, gmail=${hasGmailRecipe}, clawd-task=${hasClawdTask}`);
   }
 
   // New v0.13.0 tools registered in TOOL_MAP, tool-meta, and server prompt.
   // Server-prompt check skipped when the sibling clippyai-api repo isn't
   // checked out next to this one (same rationale as the run_powershell
   // check above — keep the client-side invariants firing even on a
-  // standalone clone).
-  const v130Tools = ['outlook_web_send_email', 'gmail_web_send_email', 'clawd_task'];
+  // standalone clone). clawd_task (the third v0.13.0 tool) is removed on the
+  // client; the server is not checked for it, so this passes against a
+  // clippyai-api checkout from before or after its own removal.
+  const v130Tools = ['outlook_web_send_email', 'gmail_web_send_email'];
   const v130InMap = v130Tools.every((t) => tmKeys.includes(t));
   const v130InMeta = v130Tools.every((t) => new RegExp(`^\\s+${t}:`, 'm').test(metaSrc));
   let v130InServer = true;
@@ -936,10 +939,11 @@ function layer1() {
     v130InServer = v130Tools.every((t) => new RegExp(`name:\\s*'${t}'`).test(apiToolsSrc));
     v130ServerChecked = true;
   }
-  if (v130InMap && v130InMeta && v130InServer) {
-    pass(`v0.13.0: 3 new tools (outlook_web_send_email, gmail_web_send_email, clawd_task) registered${v130ServerChecked ? ' everywhere' : ' (server skipped — clippyai-api not cloned)'}`);
+  const clawdTaskGone = !tmKeys.includes('clawd_task') && !/^\s+clawd_task:/m.test(metaSrc);
+  if (v130InMap && v130InMeta && v130InServer && clawdTaskGone) {
+    pass(`v0.13.0: outlook_web_send_email + gmail_web_send_email registered${v130ServerChecked ? ' everywhere' : ' (server skipped — clippyai-api not cloned)'}, clawd_task removed`);
   } else {
-    fail('v0.13.0: tool registration', `map=${v130InMap}, meta=${v130InMeta}, server=${v130InServer}`);
+    fail('v0.13.0: tool registration', `map=${v130InMap}, meta=${v130InMeta}, server=${v130InServer}, clawd_task-gone=${clawdTaskGone}`);
   }
 
   // mail-env probe exists + client sends mail_env in /v1/turn payload
@@ -1168,21 +1172,26 @@ function layer1() {
     fail('v0.15.0: Web tab', `html=${hasWebTab}, ipc=${hasWebIpc}, preload=${hasWebPreload}`);
   }
 
-  // clawdcursor v1.5 MCP contract (clippyai-macos#22): submitClawdTask
-  // submits over POST /mcp (tools/call submit_task, fire-and-accept) and polls
-  // agent_status; the dead v0.x REST routes (/task, /execute/<name>) must not
-  // come back — v1.x serves them as silent 404s while /mcp still answers.
+  // clawdcursor 2.4 contract: the copy bundled in the Windows installer
+  // (resources/clawdcursor, started through clippy-launch.js) is driven over
+  // MCP stdio. The 1.5 contract must not come back: no submit_task /
+  // agent_status / abort_task (2.x has none), no HTTP daemon, port or token.
   const clawdSrc = fs.readFileSync(path.join(ROOT, 'src', 'main', 'clawd-fallback.ts'), 'utf8');
-  const hasSubmitTask = /export async function submitClawdTask/.test(clawdSrc);
-  const callsMcpEndpoint = /path:\s*['"]\/mcp['"]/.test(clawdSrc);
-  const usesSubmitTaskTool = /'submit_task'/.test(clawdSrc);
-  const pollsStatus = /'agent_status'/.test(clawdSrc);
+  const clawdVendorSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'vendor-clawdcursor.js'), 'utf8');
+  const clawdBuilderSrc = fs.readFileSync(path.join(ROOT, 'electron-builder.yml'), 'utf8');
+  const clawdBundled = /path\.join\(o\.resourcesPath, 'clawdcursor'\)/.test(clawdSrc) && /'clippy-launch\.js'/.test(clawdSrc)
+    && /'clippy-launch\.js'/.test(clawdVendorSrc) && /from: vendor\/clawdcursor\r?\n\s+to: clawdcursor\b/.test(clawdBuilderSrc);
+  const usesStdio = /StdioClientTransport/.test(clawdSrc) && /args: \[src\.launcher, 'mcp'\]/.test(clawdSrc) && /ELECTRON_RUN_AS_NODE: '1'/.test(clawdSrc);
+  const childEnvSet = /CLAWDCURSOR_CONSENT: 'true'/.test(clawdSrc) && /CLAWD_NO_PAUSE: '1'/.test(clawdSrc) && /CLAWD_TELEMETRY: '0'/.test(clawdSrc);
+  const noTaskContract = !/submitClawdTask|submit_task|agent_status|abort_task/.test(clawdSrc + toolsSrcNow);
+  const noHttpDaemon = !/require\('http'\)|from 'http'|\/mcp['"]|TOKEN_PATH|--port/.test(clawdSrc);
   const honoursIsError = /isError/.test(clawdSrc);
-  const deadRoute = /path:\s*['"`]\/(task|execute\/)/.test(clawdSrc);
-  if (hasSubmitTask && callsMcpEndpoint && usesSubmitTaskTool && pollsStatus && honoursIsError && !deadRoute) {
-    pass('clawd v1.5: submit_task + agent_status over POST /mcp, isError honoured, dead REST routes absent');
+  const noTerminalStep = !/npm i(nstall)? -g clawdcursor|consent --accept/.test(clawdSrc + toolsSrcNow);
+  const capsOnAvailable = (brainSrcNow.match(/clawd: cf\.isClawdAvailable\(\)/g) || []).length === 2 && !/isClawdReady/.test(brainSrcNow);
+  if (clawdBundled && usesStdio && childEnvSet && noTaskContract && noHttpDaemon && honoursIsError && noTerminalStep && capsOnAvailable) {
+    pass('clawd 2.4: bundled copy over MCP stdio, isError honoured, caps on availability, no submit_task / HTTP daemon / terminal step');
   } else {
-    fail('clawd v1.5: MCP contract', `submit=${hasSubmitTask}, mcp=${callsMcpEndpoint}, tool=${usesSubmitTaskTool}, poll=${pollsStatus}, isError=${honoursIsError}, deadRoute=${deadRoute}`);
+    fail('clawd 2.4: bundle + stdio contract', `bundle=${clawdBundled}, stdio=${usesStdio}, env=${childEnvSet}, noTask=${noTaskContract}, noHttp=${noHttpDaemon}, isError=${honoursIsError}, noTerminal=${noTerminalStep}, caps=${capsOnAvailable}`);
   }
 
   // proactiveCooldownMs is a setting (not hardcoded 600_000)
@@ -1241,8 +1250,8 @@ function layer1() {
   // shortcuts_execute proxies to clawdcursor (Tier-5)
   const shortcutsImpl = toolsSrcV124.match(/async function shortcutsExecute[\s\S]*?\n\}/);
   const shortcutsBody = shortcutsImpl ? shortcutsImpl[0] : '';
-  // v0.21 — the readiness gate is ensureClawd() (lazy start) instead of isClawdReady().
-  if (/callClawdTool\('shortcuts_execute'/.test(shortcutsBody) && /ensureClawd|isClawdReady/.test(shortcutsBody)) {
+  // v0.21 — the readiness gate is ensureClawd() (lazy start).
+  if (/callClawdTool\('shortcuts_execute'/.test(shortcutsBody) && /ensureClawd/.test(shortcutsBody)) {
     pass('v0.12.4: shortcuts_execute proxies to clawdcursor (Tier-5)');
   } else {
     fail('v0.12.4: shortcuts_execute', 'does not proxy via callClawdTool');

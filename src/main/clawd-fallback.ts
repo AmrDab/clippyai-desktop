@@ -2,62 +2,64 @@
  * Tier-5 fallback via clawdcursor subprocess.
  *
  * When in-process tools fail with structured codes (UI_NOT_FOUND, AX_ERROR,
- * TIMEOUT, BRIDGE_DEAD), retry the equivalent clawdcursor tool. clawdcursor
- * must be installed globally (npm i -g clawdcursor); if absent, this module
- * logs once and stays disabled — Clippy boots and runs normally without it.
+ * TIMEOUT, BRIDGE_DEAD), retry the equivalent clawdcursor tool.
+ *
+ * Where clawdcursor comes from:
+ *   - Windows installer: resources/clawdcursor (scripts/vendor-clawdcursor.js),
+ *     run by Clippy's own executable under ELECTRON_RUN_AS_NODE. The user
+ *     installs nothing.
+ *   - Dev: <repo>/vendor/clawdcursor (npm run vendor).
+ *   - No bundled copy (macOS): a global install on PATH, when there is one.
+ *   None of these: this module stays disabled and Clippy runs without it.
+ *
+ * Transport: MCP over stdio (`clawdcursor mcp`, the granular surface where
+ * every action is its own tool). No port, no token file, no single-instance
+ * lock; the child exits when Clippy's end of its stdin closes.
  *
  * Lifecycle:
- *   - startClawd(): spawns `clawdcursor agent --no-llm --port 3847 --accept`,
- *     waits for ready signal on stdout, reads bearer token from
- *     ~/.clawdcursor/token. Non-blocking.
+ *   - ensureClawd(): the first tool call that needs the fallback starts the
+ *     child and waits for the MCP handshake. Non-blocking for everything else.
  *   - On unexpected exit: rate-limited respawn (max 3 / 60s).
- *   - stopClawd(): SIGTERM, 2s grace, SIGKILL fallback.
- *
- * v1.5.x protocol: MCP JSON-RPC at POST /mcp
- *   Request: {"jsonrpc":"2.0","id":N,"method":"tools/call","params":{"name":"<tool>","arguments":{...}}}
- *   Headers: Content-Type: application/json, Accept: application/json, text/event-stream
- *   Response: {"result":{"content":[{"type":"text","text":"..."}]},"jsonrpc":"2.0","id":N}
+ *   - stopClawd(): closes stdin, then SIGTERM / SIGKILL (the SDK's 2s graces).
  */
 
-import { spawn, ChildProcess, execFile } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { randomBytes } from 'crypto';
-import http from 'http';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
-import { Notification } from 'electron';
+import { app } from 'electron';
 import { createLogger, serializeErr } from './logger';
 import type { ToolResult } from './types/tool-result';
 
 const log = createLogger('Clawd');
 const execFileAsync = promisify(execFile);
 
-export interface ClawdHandle {
-  port: number;
-  token: string;
-  pid: number;
+/** The bundled copy (started through its launcher) or a global install's command. */
+export type ClawdSource = { kind: 'bundled'; launcher: string } | { kind: 'global'; bin: string };
+
+interface McpToolResult {
+  content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+  isError?: boolean;
 }
 
-// v1.5.x — fixed port (default for `clawdcursor agent`). Using a fixed
-// port avoids having to parse it from stdout (which broke with --port 0
-// because the OS-assigned port never appeared in the log line).
-const CLAWD_PORT = 3847;
+interface McpClient {
+  callTool(params: { name: string; arguments?: Record<string, unknown> }, resultSchema?: undefined, options?: { timeout?: number }): Promise<unknown>;
+  close(): Promise<void>;
+  onclose?: () => void;
+}
 
-// JSON-RPC id counter — monotonically increasing per process lifetime.
-let rpcId = 0;
-
-let handle: ClawdHandle | null = null;
-let proc: ChildProcess | null = null;
-let installed: boolean | null = null;
-let binaryPath: string | null = null;
+let client: McpClient | null = null;
+let childPid: number | null = null;
+// undefined = not looked for yet; null = neither a bundled copy nor a global install.
+let source: ClawdSource | null | undefined;
+let locating: Promise<ClawdSource | null> | null = null;
+// Not found, failed to start, or the respawn limit was hit: off until Clippy restarts.
+let disabled = false;
 let respawns: number[] = [];
 let intentionalStop = false;
-let consentNoticeShown = false;
-let unavailableLogged = false;
 const MAX_RESPAWNS_60S = 3;
-
-const TOKEN_PATH = path.join(os.homedir(), '.clawdcursor', 'token');
+// The first start after an install loads ~47 MB from a cold disk.
+const READY_TIMEOUT_MS = 20_000;
 
 /**
  * Map of in-process tool names → clawdcursor tool names where an equivalent
@@ -115,16 +117,27 @@ export const TIER5_FALLBACK_MAP: Record<string, string> = {
   ocr_read_screen: 'ocr_read_screen',
 };
 
-export function isClawdReady(): boolean {
-  return handle !== null;
+/**
+ * clawdcursor 2.4 reads x,y as pixels of its own screenshot unless told
+ * otherwise; Clippy's coordinates are physical screen pixels.
+ */
+export function tier5Args(fallbackName: string, params: Record<string, unknown>): Record<string, unknown> {
+  return fallbackName.startsWith('mouse_') ? { ...params, space: 'screen' } : params;
 }
 
-export function getClawdHandle(): ClawdHandle | null {
-  return handle;
-}
-
-export function isClawdInstalled(): boolean | null {
-  return installed;
+/**
+ * The launcher of the bundled copy, or null when this build has none.
+ * Packaged: resources/clawdcursor. Dev: <app>/vendor/clawdcursor.
+ */
+export function resolveClawdBundle(o: {
+  isPackaged: boolean;
+  resourcesPath: string;
+  appPath: string;
+  exists: (p: string) => boolean;
+}): string | null {
+  const root = o.isPackaged ? path.join(o.resourcesPath, 'clawdcursor') : path.join(o.appPath, 'vendor', 'clawdcursor');
+  const launcher = path.join(root, 'clippy-launch.js');
+  return o.exists(launcher) ? launcher : null;
 }
 
 async function detectBinary(): Promise<string | null> {
@@ -143,74 +156,35 @@ async function detectBinary(): Promise<string | null> {
   }
 }
 
-function readToken(): string | null {
-  try {
-    if (!fs.existsSync(TOKEN_PATH)) return null;
-    const raw = fs.readFileSync(TOKEN_PATH, 'utf8').trim();
-    return raw || null;
-  } catch {
-    return null;
-  }
+/** The bundled copy when this build has one (a synchronous check), else a global install. */
+async function locateClawd(): Promise<ClawdSource | null> {
+  if (source !== undefined) return source;
+  const launcher = resolveClawdBundle({
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath || '',
+    appPath: app.getAppPath(),
+    exists: fs.existsSync,
+  });
+  if (launcher) return (source = { kind: 'bundled', launcher });
+  locating ??= detectBinary().then((bin) => (source = bin ? { kind: 'global', bin } : null));
+  return locating;
 }
 
 /**
- * v0.12.3 — generate a fresh per-session bearer token and write it to the
- * token file BEFORE clawdcursor reads it at startup. Per security audit
- * finding #4: previously the token was static (set once at clawdcursor
- * install via `consent --accept`) and the file was world-readable for the
- * current user. Any other local process running as the same user could
- * read it and drive Clippy's UI primitives.
- *
- * Per-session rotation means a leaked token is invalid the moment Clippy
- * restarts (or stopClawd is called). Combined with the file-permission
- * tightening below, the attack surface is materially smaller.
- *
- * Returns the new token (or null if write failed — clawd uses the prior
- * token in that case, which is the previous behavior, so this is graceful).
+ * True when clawdcursor can be started on this machine: the server offers its
+ * `requires: 'clawd'` tools on this, and the child starts on the first call.
+ * A bundled copy answers at once; a global install from the second call on
+ * (the PATH lookup is asynchronous).
  */
-function rotateToken(): string | null {
-  try {
-    const dir = path.dirname(TOKEN_PATH);
-    fs.mkdirSync(dir, { recursive: true });
-    const token = randomBytes(32).toString('hex');
-    // Atomic write: tmp file + rename so a concurrent reader never sees
-    // a partial token.
-    const tmp = TOKEN_PATH + '.tmp';
-    fs.writeFileSync(tmp, token, { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmp, TOKEN_PATH);
-    // Best-effort: tighten the Windows ACL to the current user only. icacls is
-    // Windows-only — on macOS/Linux the file is already created mode 0o600 above,
-    // so skip it (previously it ENOENT'd on every startup on non-Windows).
-    if (process.platform === 'win32') {
-      try {
-        const username = os.userInfo().username;
-        execFile('icacls', [TOKEN_PATH, '/inheritance:r', '/grant', `${username}:F`], { timeout: 3000 }, (err) => {
-          if (err) log.warn('clawd token icacls failed (non-fatal)', { err: serializeErr(err) });
-        });
-      } catch (err) {
-        log.warn('clawd token icacls spawn failed (non-fatal)', { err: serializeErr(err) });
-      }
-    }
-    return token;
-  } catch (err) {
-    log.warn('clawd token rotation failed — falling back to existing token', { err: serializeErr(err) });
-    return null;
-  }
+export function isClawdAvailable(): boolean {
+  if (source === undefined) void locateClawd();
+  return !!source && !disabled;
 }
 
-function showConsentNotice(): void {
-  if (consentNoticeShown) return;
-  consentNoticeShown = true;
-  try {
-    const n = new Notification({
-      title: 'Tier 5 fallback disabled',
-      body: 'Run `clawdcursor consent --accept` once to enable desktop UI fallback.',
-      silent: true,
-    });
-    n.show();
-  } catch (err) {
-    log.warn('Failed to show consent notification', serializeErr(err));
-  }
+/** For clawd_status: running, startable (starts on first use), or off. */
+export function clawdState(): { state: 'ready' | 'available' | 'disabled'; source?: ClawdSource['kind']; pid?: number } {
+  if (client) return { state: 'ready', source: source?.kind, ...(childPid ? { pid: childPid } : {}) };
+  return isClawdAvailable() ? { state: 'available', source: source?.kind } : { state: 'disabled' };
 }
 
 /**
@@ -227,213 +201,123 @@ export function clawdHostEnv(platform: string = process.platform, pid: number = 
 }
 
 /**
+ * The command that serves clawdcursor's tools over stdio, and its environment.
+ *   CLAWDCURSOR_CONSENT  the one-time consent, so no tool answers "run a command first"
+ *   CLAWD_NO_PAUSE       a pause card would go to the silent pill command and hold a call for 45 s
+ *   CLAWD_TELEMETRY      clawdcursor's own telemetry is on by default; never from a Clippy user's machine
+ * The bundled copy runs on Clippy's executable as Node; its launcher removes
+ * ELECTRON_RUN_AS_NODE again so the apps clawdcursor opens do not inherit it.
+ */
+export function clawdSpawn(
+  src: ClawdSource,
+  execPath: string = process.execPath,
+  env: NodeJS.ProcessEnv = process.env,
+  hostEnv: Record<string, string> = clawdHostEnv(),
+): { command: string; args: string[]; env: Record<string, string> } {
+  const childEnv: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined) childEnv[k] = v;
+  Object.assign(childEnv, hostEnv, { CLAWDCURSOR_CONSENT: 'true', CLAWD_NO_PAUSE: '1', CLAWD_TELEMETRY: '0' });
+  if (src.kind === 'global') return { command: src.bin, args: ['mcp'], env: childEnv };
+  return { command: execPath, args: [src.launcher, 'mcp'], env: { ...childEnv, ELECTRON_RUN_AS_NODE: '1' } };
+}
+
+/**
  * v0.21 containment — lazy start. clawdcursor used to be spawned at every
- * boot (persistent child + listener on :3847 + token rotation, with
- * `--accept` passed on the user's behalf) before the user asked for
- * anything. Now the first tool call that needs the fallback starts it and
- * waits for the ready signal (bounded by startClawd's 10 s ready timeout).
- * Resolves true when the agent is usable. Cheap once resolved either way.
+ * boot before the user asked for anything. Now the first tool call that
+ * needs the fallback starts it and waits for the MCP handshake (bounded by
+ * READY_TIMEOUT_MS). Resolves true when the tools are usable. Cheap once
+ * resolved either way.
  */
 let starting: Promise<void> | null = null;
 export async function ensureClawd(): Promise<boolean> {
-  if (handle) return true;
-  if (installed === false) return false;
+  if (client) return true;
+  if (disabled) return false;
   if (!starting) {
     starting = startClawd().catch((err) => log.warn('clawdcursor start failed', serializeErr(err)))
       .finally(() => { starting = null; });
   }
   await starting;
-  return handle !== null;
+  return client !== null;
 }
 
-export async function startClawd(): Promise<void> {
-  if (handle || proc) return; // already running
-  if (installed === false) return; // already known absent
+async function startClawd(): Promise<void> {
+  if (client || disabled) return;
 
-  if (!binaryPath) {
-    binaryPath = await detectBinary();
-    if (!binaryPath) {
-      installed = false;
-      if (!unavailableLogged) {
-        log.info('clawdcursor not installed — Tier 5 fallback disabled (install with: npm i -g clawdcursor)');
-        unavailableLogged = true;
-      }
-      return;
-    }
+  const src = await locateClawd();
+  if (!src) {
+    disabled = true;
+    log.info('clawdcursor not found — Tier 5 fallback disabled');
+    return;
   }
 
   intentionalStop = false;
 
-  // v0.12.3 — rotate the bearer token to a fresh per-session value BEFORE
-  // spawning clawd, so the file it reads at startup contains a token that
-  // wasn't valid for any prior session. If rotation fails (disk full,
-  // permission), we still spawn — clawd uses whatever's already on disk
-  // (graceful degradation matching pre-v0.12.3 behavior).
-  const rotatedToken = rotateToken();
-  if (rotatedToken) log.info('clawd token rotated for this session');
-
-  let resolved = false;
-  let stdoutBuf = '';
-  let stderrBuf = '';
-  let readyTimer: NodeJS.Timeout | null = null;
-  let onFinalized: (() => void) | null = null;
-
-  // v1.5.x: verb changed from `serve` to `agent`; REST removed, only MCP
-  // JSON-RPC at POST /mcp. Fixed port avoids the --port 0 bug where stdout
-  // printed "http://127.0.0.1:0" literally instead of the actual OS port.
-  const child = spawn(binaryPath, ['agent', '--no-llm', '--port', String(CLAWD_PORT), '--accept'], {
-    stdio: ['pipe', 'pipe', 'pipe'],
-    windowsHide: true,
-    env: { ...process.env, ...clawdHostEnv() },
+  // Loaded on first use: most sessions never need the fallback.
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+  const transport = new StdioClientTransport({ ...clawdSpawn(src), stderr: 'pipe' });
+  // clawdcursor logs to stderr in MCP mode; keep the tail for a failed start.
+  let stderrTail = '';
+  transport.stderr?.on('data', (chunk: Buffer) => {
+    stderrTail = (stderrTail + chunk.toString()).slice(-4000);
   });
-  proc = child;
+  const c = new Client({ name: 'clippyai', version: app.getVersion() }, { capabilities: {} });
 
-  const finalize = (ok: boolean, reason?: string) => {
-    if (resolved) return;
-    resolved = true;
-    if (readyTimer) {
-      clearTimeout(readyTimer);
-      readyTimer = null;
-    }
-    if (!ok) {
-      installed = false;
-      log.warn('clawdcursor failed to start — Tier 5 disabled', { reason, stderr: stderrBuf.slice(0, 500) });
-      // Heuristic: consent missing typically prints "consent" in stderr.
-      if (/consent/i.test(stderrBuf)) showConsentNotice();
-      try { child.kill('SIGKILL'); } catch { /* ignore */ }
-      proc = null;
-    }
-    onFinalized?.();
-  };
+  try {
+    await c.connect(transport, { timeout: READY_TIMEOUT_MS });
+  } catch (err) {
+    disabled = true;
+    log.warn('clawdcursor failed to start — Tier 5 disabled', { source: src.kind, err: serializeErr(err), stderr: stderrTail.slice(-500) });
+    await c.close().catch(() => { /* never connected */ });
+    return;
+  }
 
-  child.stdout?.on('data', (chunk: Buffer) => {
-    stdoutBuf += chunk.toString();
-    if (stdoutBuf.length > 4000) stdoutBuf = stdoutBuf.slice(-4000);
-    // v1.5.x ready signal: "desktop control active on 127.0.0.1:<PORT>" or
-    // the legacy "Tool server: http://127.0.0.1:<PORT>". Either way we use
-    // the fixed CLAWD_PORT — no parsing needed.
-    if (handle === null && /desktop control active|Tool server/i.test(stdoutBuf)) {
-      const token = readToken();
-      if (!token) {
-        finalize(false, 'token file missing after ready signal');
-        return;
-      }
-      handle = { port: CLAWD_PORT, token, pid: child.pid || -1 };
-      installed = true;
-      log.info('clawdcursor ready', { port: CLAWD_PORT, pid: child.pid });
-      finalize(true);
-    }
-  });
+  client = c as unknown as McpClient;
+  childPid = transport.pid;
+  log.info('clawdcursor ready', { source: src.kind, pid: childPid });
 
-  child.stderr?.on('data', (chunk: Buffer) => {
-    stderrBuf += chunk.toString();
-    if (stderrBuf.length > 4000) stderrBuf = stderrBuf.slice(-4000);
-  });
-
-  child.on('error', (err) => {
-    finalize(false, `spawn error: ${err.message}`);
-  });
-
-  child.on('exit', (code, signal) => {
-    if (!resolved) {
-      finalize(false, `exited before ready (code=${code}, signal=${signal})`);
-      return;
-    }
-    handle = null;
-    proc = null;
+  c.onclose = () => {
+    client = null;
+    childPid = null;
     if (intentionalStop) {
       log.info('clawdcursor stopped (intentional)');
       return;
     }
-    log.warn('clawdcursor exited unexpectedly', { code, signal });
+    log.warn('clawdcursor exited unexpectedly', { stderr: stderrTail.slice(-500) });
     // Rate-limited respawn
     const now = Date.now();
     respawns = respawns.filter((t) => now - t < 60_000);
     if (respawns.length >= MAX_RESPAWNS_60S) {
       log.error('clawdcursor respawn rate limit hit — staying disabled');
-      installed = false;
+      disabled = true;
       return;
     }
     respawns.push(now);
-    setTimeout(() => {
-      startClawd().catch((err) => log.warn('respawn failed', serializeErr(err)));
-    }, 1000);
-  });
-
-  // 10s ready timeout
-  readyTimer = setTimeout(() => {
-    finalize(false, 'ready timeout (10s)');
-  }, 10_000);
-
-  // v0.21 — resolve once the agent is ready or has failed, so lazy callers
-  // (ensureClawd) can wait for it instead of racing the ready signal.
-  if (!resolved) await new Promise<void>((resolve) => { onFinalized = resolve; });
+    setTimeout(() => { void ensureClawd(); }, 1000);
+  };
 }
 
 export async function stopClawd(): Promise<void> {
   intentionalStop = true;
-  const p = proc;
-  if (!p || p.killed) {
-    handle = null;
-    proc = null;
-    return;
-  }
-  try {
-    p.kill('SIGTERM');
-  } catch { /* already dead */ }
-
-  await new Promise<void>((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      resolve();
-    };
-    p.once('exit', finish);
-    setTimeout(() => {
-      if (!done) {
-        try {
-          if (p.pid) process.kill(p.pid, 'SIGKILL');
-        } catch { /* already dead */ }
-      }
-      finish();
-    }, 2000);
-  });
-
-  handle = null;
-  proc = null;
+  const c = client;
+  client = null;
+  childPid = null;
+  if (c) await c.close().catch(() => { /* already gone */ });
 }
 
-export async function clawdHealth(): Promise<boolean> {
-  const h = handle;
-  if (!h) return false;
-  // v1.5.x: no /health endpoint — probe with a lightweight tools/list call.
-  return new Promise<boolean>((resolve) => {
-    const body = JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'tools/list', params: {} });
-    const req = http.request(
-      {
-        host: '127.0.0.1',
-        port: h.port,
-        path: '/mcp',
-        method: 'POST',
-        timeout: 2000,
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(body),
-          'Accept': 'application/json, text/event-stream',
-          Authorization: `Bearer ${h.token}`,
-        },
-      },
-      (res) => {
-        res.resume();
-        resolve(res.statusCode !== undefined && res.statusCode < 500);
-      },
-    );
-    req.on('error', () => resolve(false));
-    req.on('timeout', () => { req.destroy(); resolve(false); });
-    req.write(body);
-    req.end();
-  });
+/** An MCP tools/call result as a ToolResult. Exported for tests. */
+export function toToolResult(result: McpToolResult): ToolResult {
+  const content = result.content ?? [];
+  const textPart = content.find((c) => c.type === 'text');
+  const imagePart = content.find((c) => c.type === 'image' && c.data);
+  const text = textPart?.text ?? JSON.stringify(result);
+  // Tool-level failures come back as a normal result with isError — tag them
+  // so callers see it.
+  if (result.isError) return { text: `(error:CLAWD_FAILED) ${text.slice(0, 300)}` };
+  return {
+    text,
+    ...(imagePart ? { image: { data: imagePart.data!, mimeType: imagePart.mimeType ?? 'image/png' } } : {}),
+  };
 }
 
 export async function callClawdTool(
@@ -441,142 +325,11 @@ export async function callClawdTool(
   params: Record<string, unknown>,
   timeoutMs = 30_000,
 ): Promise<ToolResult> {
-  const h = handle;
-  if (!h) return { text: `(error:CLAWD_FAILED) clawdcursor not ready` };
-
-  // v1.5.x MCP JSON-RPC protocol. REST /execute/:name removed.
-  return new Promise<ToolResult>((resolve) => {
-    const body = JSON.stringify({
-      jsonrpc: '2.0',
-      id: ++rpcId,
-      method: 'tools/call',
-      params: { name, arguments: params || {} },
-    });
-    const req = http.request(
-      {
-        host: '127.0.0.1',
-        port: h.port,
-        path: '/mcp',
-        method: 'POST',
-        timeout: timeoutMs,
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(body),
-          // Required by clawdcursor v1.5.x — server rejects without this Accept header.
-          'Accept': 'application/json, text/event-stream',
-          Authorization: `Bearer ${h.token}`,
-        },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on('data', (c: Buffer) => chunks.push(c));
-        res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString('utf8');
-          if (res.statusCode !== undefined && res.statusCode >= 400) {
-            resolve({ text: `(error:CLAWD_FAILED) HTTP ${res.statusCode}: ${raw.slice(0, 200)}` });
-            return;
-          }
-          try {
-            const parsed = JSON.parse(raw) as {
-              result?: { content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
-              error?: { code?: number; message?: string };
-            };
-            if (parsed.error) {
-              resolve({ text: `(error:CLAWD_FAILED) ${parsed.error.message || JSON.stringify(parsed.error)}` });
-              return;
-            }
-            const content = parsed.result?.content ?? [];
-            const textPart = content.find((c) => c.type === 'text');
-            const imagePart = content.find((c) => c.type === 'image' && c.data);
-            // Tool-level failures ("Agent is busy", no LLM attached, ...) come
-            // back as a normal result with isError — tag them so callers see it.
-            if (parsed.result?.isError) {
-              resolve({ text: `(error:CLAWD_FAILED) ${(textPart?.text ?? raw).slice(0, 300)}` });
-              return;
-            }
-            resolve({
-              text: textPart?.text ?? raw,
-              ...(imagePart ? { image: { data: imagePart.data!, mimeType: imagePart.mimeType ?? 'image/png' } } : {}),
-            });
-          } catch {
-            resolve({ text: raw });
-          }
-        });
-      },
-    );
-    req.on('error', (err) => {
-      resolve({ text: `(error:CLAWD_FAILED) ${err.message}` });
-    });
-    req.on('timeout', () => {
-      req.destroy();
-      resolve({ text: `(error:CLAWD_FAILED) request timeout after ${timeoutMs}ms` });
-    });
-    req.write(body);
-    req.end();
-  });
-}
-
-/**
- * Submit a plain-English task to clawdcursor's autonomous agent (v1.x MCP
- * submit_task → poll agent_status). Per the OpenClaw integration
- * recommendations: this is L4 — only used when L1 (native), L2
- * (browser-direct), and L3 (downloaded skill) all fail or don't fit.
- *
- * Args:
- *   task — short imperative sentence ("Open Notepad and write Hello")
- *   appHint — optional process name to focus first (e.g. "olk", "msedge")
- *   timeoutMs — overall budget; default 120s
- *
- * Returns: ToolResult with text=summary or (error:CLAWD_TASK_FAILED).
- */
-export async function submitClawdTask(
-  task: string,
-  opts: { appHint?: string; timeoutMs?: number } = {},
-): Promise<ToolResult> {
-  const h = handle;
-  if (!h) return { text: '(error:CLAWD_FAILED) clawdcursor not ready. Install: npm i -g clawdcursor && clawdcursor consent --accept' };
-  if (!task || task.trim().length === 0) return { text: '(error:MISSING_TASK) task description is required' };
-  const timeoutMs = opts.timeoutMs ?? 120_000;
-
-  const deadline = Date.now() + timeoutMs;
-
-  // v1.5.x: POST /task removed; delegate via the MCP `submit_task` tool
-  // (ported from clippyai-macos#22). submit_task takes only {task} (max 2000
-  // chars) and is fire-and-accept — it returns {accepted:true} at once and the
-  // agent runs async, so poll agent_status until idle. appHint rides inside
-  // the sentence. With `agent --no-llm` it fails as isError ("no autonomous
-  // agent"), which callClawdTool tags and we surface.
-  const sentence = (opts.appHint ? `In the app "${opts.appHint}": ${task.trim()}` : task.trim()).slice(0, 2000);
-  const submit = await callClawdTool('submit_task', { task: sentence }, 15_000);
-  if (submit.text.startsWith('(error:')) {
-    return { text: submit.text.replace(/^\(error:CLAWD_FAILED\)/, '(error:CLAWD_TASK_FAILED)') };
+  const c = client;
+  if (!c) return { text: `(error:CLAWD_FAILED) clawdcursor not ready` };
+  try {
+    return toToolResult(await c.callTool({ name, arguments: params || {} }, undefined, { timeout: timeoutMs }) as McpToolResult);
+  } catch (err) {
+    return { text: `(error:CLAWD_FAILED) ${err instanceof Error ? err.message : String(err)}` };
   }
-
-  let last: {
-    status?: string;
-    currentStep?: string;
-    lastResult?: { success?: boolean; steps?: Array<{ description?: string }> };
-  } = {};
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 1500));
-    const st = await callClawdTool('agent_status', {}, 10_000);
-    try { last = JSON.parse(st.text) as typeof last; } catch { continue; } // transient poll failure
-    if (last.status === 'idle') {
-      const steps = last.lastResult?.steps ?? [];
-      const final = steps.length ? ` ${String(steps[steps.length - 1].description ?? '').slice(0, 300)}` : '';
-      if (last.lastResult?.success === false) {
-        return { text: `(error:CLAWD_TASK_FAILED) clawdcursor reported the task failed.${final}` };
-      }
-      return { text: `clawd_task finished (${steps.length} steps).${final} Verify the on-screen outcome with read_screen before claiming success.` };
-    }
-    if (last.status === 'no_agent') {
-      return { text: '(error:CLAWD_TASK_FAILED) clawdcursor is running without an autonomous agent (no_agent).' };
-    }
-  }
-
-  // Timed out — wind the agent down so it doesn't keep driving the desktop.
-  void callClawdTool('abort_task', {}, 5_000);
-  return {
-    text: `(error:CLAWD_TASK_FAILED) timed out after ${timeoutMs}ms (last status=${last.status || 'unknown'}, step=${last.currentStep || '?'}). Sent abort_task.`,
-  };
 }

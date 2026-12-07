@@ -59,7 +59,7 @@ import { qrcodeFromText } from './skills/generate/qrcode-from-text';
 import { openUrl } from './skills/openurl';
 import { spotifyPlayUri } from './skills/spotify';
 import { githubCreateIssue, githubListIssues, githubGetPr } from './skills/github';
-import { callClawdTool, ensureClawd, isClawdReady, getClawdHandle, isClawdInstalled, submitClawdTask, TIER5_FALLBACK_MAP } from './clawd-fallback';
+import { callClawdTool, ensureClawd, clawdState, tier5Args, TIER5_FALLBACK_MAP } from './clawd-fallback';
 import { outlookWebSendEmail } from './skills/outlook-web-send';
 import { gmailWebSendEmail } from './skills/gmail-web-send';
 // v0.19.0 PR-6 — API-route gating. hasApiKey() is the sync presence
@@ -3729,7 +3729,6 @@ async function outlookSendEmail(params: Record<string, unknown>): Promise<ToolRe
   //  L1 olk direct AppX launch         (works regardless of mailto handler)
   //  L2 outlook.live.com via CDP recipe (deterministic + verified "Sent")
   //  L2 mail.google.com via CDP recipe  (deterministic + verified "Sent")
-  //  L4 clawd-cursor /task              (plain-English UI delegation)
   //  → hard error if all fail
 
   // v0.21 containment — probe on demand (no longer runs at boot).
@@ -3842,7 +3841,7 @@ async function outlookSendEmail(params: Record<string, unknown>): Promise<ToolRe
   // L2b: gmail. v0.19.0 PR-6 — try the API route first when the user
   // has a Gmail token stored. Same fall-through pattern as the dedicated
   // gmailWebSendEmailTool above — keeps the dispatcher tier order intact
-  // (API → web → clawd) without surfacing the API tier as a separate
+  // (API → web) without surfacing the API tier as a separate
   // "tried" entry. The label "gmail" in tried[] reads cleaner in the
   // failure message than "gmail-api → gmail-web".
   tried.push('gmail');
@@ -3859,16 +3858,6 @@ async function outlookSendEmail(params: Record<string, unknown>): Promise<ToolRe
     if (!r.text.startsWith('(error:')) return r;
   } catch (err) {
     log.warn('gmail_web_send_email threw', { err: serializeErr(err) });
-  }
-
-  // L4: last resort — delegate to clawd-cursor /task with a plain-English
-  // instruction. Only fires if clawdcursor is installed + ready.
-  if (await ensureClawd()) {
-    tried.push('clawd-task');
-    log.info('outlook_send_email: all native paths failed → clawd /task');
-    const task = `Send an email. To: ${to}. Subject: ${subject}. Body: ${body}. Use whichever mail client is available on the desktop. Confirm sent before returning.`;
-    const r = await submitClawdTask(task, { timeoutMs: 120_000 });
-    if (!r.text.startsWith('(error:')) return r;
   }
 
   return {
@@ -4020,9 +4009,8 @@ end run`;
  * creation via AppleScript (no browser, no login, no clawdcursor). This is
  * the reliable calendar path on Mac: the web route (cdp_connect → Google
  * Calendar) lands in a fresh debug-profile Chrome that is NOT signed into
- * the user's Google account, so it can't add events; and clawd_task is dead
- * unless clawdcursor is installed. Before this tool, "add a calendar event"
- * had no working path on Mac.
+ * the user's Google account, so it can't add events. Before this tool,
+ * "add a calendar event" had no working path on Mac.
  *
  * Dates are passed as NUMERIC COMPONENTS (year/month/day/hour/minute), not
  * date strings, because AppleScript date-string parsing is locale-dependent
@@ -4522,20 +4510,6 @@ async function browserSwitchTab(params: Record<string, unknown>): Promise<ToolRe
   }
 }
 
-/**
- * v0.13.0 — clawd_task: L4 fallback for any task that doesn't fit L1-L3.
- * Submits a plain-English instruction to clawd-cursor's /task endpoint.
- * Per OpenClaw integration recommendations: this is LAST resort.
- */
-async function clawdTaskTool(params: Record<string, unknown>): Promise<ToolResult> {
-  const task = String(params.task || '');
-  if (!task.trim()) return { text: '(error:MISSING_TASK) task description is required' };
-  const appHint = params.appHint ? String(params.appHint) : undefined;
-  const timeoutMs = typeof params.timeoutMs === 'number' ? params.timeoutMs : 120_000;
-  await ensureClawd();
-  return submitClawdTask(task, { appHint, timeoutMs });
-}
-
 async function outlookReadInbox(params: Record<string, unknown>): Promise<ToolResult> {
   const count = String(Number(params.count) || 10);
   const unreadOnly = params.unreadOnly === true || params.unreadOnly === 'true' ? 'true' : 'false';
@@ -4805,11 +4779,12 @@ async function weatherCurrent(params: Record<string, unknown>): Promise<ToolResu
  */
 async function shortcutsExecute(params: Record<string, unknown>): Promise<ToolResult> {
   if (!(await ensureClawd())) {
-    return { text: '(error:CLAWD_FAILED) clawdcursor is not running. Install with: npm i -g clawdcursor && clawdcursor consent --accept' };
+    return { text: '(error:CLAWD_FAILED) The desktop helper is not available. Press the exact keys with key_press instead.' };
   }
   const intent = String(params.intent || params.action || '');
   if (!intent) return { text: '(error:MISSING_INTENT) intent is required (e.g. "save document", "undo")' };
-  return await callClawdTool('shortcuts_execute', { intent }, 8_000);
+  // 15 s: the first call after a cold start measured 5.2 s (2026-12-07).
+  return await callClawdTool('shortcuts_execute', { intent }, 15_000);
 }
 
 async function excelWrite(params: Record<string, unknown>): Promise<ToolResult> {
@@ -5473,10 +5448,9 @@ const TOOL_MAP: Record<string, (params: Record<string, unknown>) => Promise<Tool
   get_current_time_tz: getCurrentTimeTz,
   weather_current: weatherCurrent,
   shortcuts_execute: shortcutsExecute,
-  // v0.13.0 — email-send L2 web recipes + L4 clawd-task wrapper
+  // v0.13.0 — email-send L2 web recipes
   outlook_web_send_email: outlookWebSendEmailTool,
   gmail_web_send_email: gmailWebSendEmailTool,
-  clawd_task: clawdTaskTool,
   // v0.14.0 — ClawHub skill registry
   find_skill: findSkillTool,
   install_skill: installSkillTool,
@@ -5581,16 +5555,7 @@ async function stopFollowingTool(): Promise<ToolResult> {
 }
 
 async function clawdStatus(): Promise<ToolResult> {
-  const ready = isClawdReady();
-  const inst = isClawdInstalled();
-  const h = getClawdHandle();
-  const state = ready ? 'ready' : (inst === false ? 'disabled' : 'installing');
-  const payload: Record<string, unknown> = { state };
-  if (h) {
-    payload.port = h.port;
-    payload.pid = h.pid;
-  }
-  return { text: JSON.stringify(payload) };
+  return { text: JSON.stringify(clawdState()) };
 }
 
 // ── Tier 5 fallback wiring ───────────────────────────────────────
@@ -5761,7 +5726,7 @@ export async function executeTool(tool: string, params: Record<string, unknown> 
   const fallbackName = TIER5_FALLBACK_MAP[tool];
   if (fallbackName && isFallbackEligible(primaryResult.text) && await ensureClawd()) {
     log.info(`Tier 5 fallback: ${tool} → clawdcursor.${fallbackName}`);
-    const fallbackResult = await callClawdTool(fallbackName, params, 30_000);
+    const fallbackResult = await callClawdTool(fallbackName, tier5Args(fallbackName, params), 30_000);
     // If clawdcursor also failed, return the original — the in-process
     // error is more user-friendly than CLAWD_FAILED.
     if (fallbackResult.text.startsWith('(error:CLAWD_FAILED)')) {

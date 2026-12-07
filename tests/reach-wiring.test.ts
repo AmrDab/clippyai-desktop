@@ -14,9 +14,8 @@ vi.mock('electron', () => ({
   BrowserWindow: class {}, screen: {}, shell: { openExternal: async () => {} }, nativeImage: {},
 }));
 vi.mock('../src/main/clawd-fallback', () => ({
-  TIER5_FALLBACK_MAP: {}, ensureClawd: async () => false, isClawdReady: () => false,
-  getClawdHandle: () => null, isClawdInstalled: () => false, callClawdTool: async () => ({ text: '' }),
-  submitClawdTask: async () => ({ text: '' }),
+  TIER5_FALLBACK_MAP: {}, ensureClawd: async () => false, callClawdTool: async () => ({ text: '' }),
+  clawdState: () => ({ state: 'disabled' }), tier5Args: (_name: string, params: unknown) => params,
 }));
 
 import { assessRisk, executeTool } from '../src/main/tools';

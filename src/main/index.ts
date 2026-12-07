@@ -723,10 +723,10 @@ app.on('will-quit', () => {
   try {
     windowFollowMod.stopWindowFollow();
   } catch { /* non-fatal */ }
-  // Stop clawdcursor first — SIGTERM is async, so this fires the signal
-  // and returns immediately. clawdcursor exits cleanly on SIGTERM thanks
-  // to the MCP server lifecycle changes; if it's slow, stopClawd's 2s
-  // grace + SIGKILL fallback runs in the background while we proceed.
+  // Stop clawdcursor first — the close is async, so this starts it and
+  // returns immediately. clawdcursor exits when its stdin closes; if it's
+  // slow, the 2s graces + SIGTERM / SIGKILL run in the background while we
+  // proceed.
   import('./clawd-fallback')
     .then((m) => m.stopClawd())
     .catch((err) => log.warn('clawdcursor stop failed', serializeErr(err)));

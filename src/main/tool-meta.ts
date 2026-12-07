@@ -263,8 +263,9 @@ export const TOOL_META: Record<string, ToolMeta> = {
   // ── Tier 5 diagnostic (added by PR 4) ────────────────────────────────
   // clawd_status reads the clawdcursor fallback subprocess state. Tagged
   // tier 2 because it is a status read with no UI driving — it just exposes
-  // whether the Tier-5 fallback is ready, installing, or disabled.
-  clawd_status:         { tier: 2, cost: 'cheap',     description: 'Diagnostic — current state of the Tier-5 clawdcursor fallback subprocess (ready / disabled / installing)', actionClass: 'read_only' },
+  // whether the Tier-5 fallback is ready, available (starts on first use),
+  // or disabled.
+  clawd_status:         { tier: 2, cost: 'cheap',     description: 'Diagnostic — current state of the Tier-5 clawdcursor fallback subprocess (ready / available / disabled)', actionClass: 'read_only' },
 
   // ── v0.12.4 additions ──
   // TODO(track2-phase3): zip/unzip/hash dispatch zip-files.ps1 / unzip-files.ps1
@@ -287,9 +288,6 @@ export const TOOL_META: Record<string, ToolMeta> = {
   // when it knows the user is on outlook-web or gmail-web specifically.
   outlook_web_send_email: { tier: 4, cost: 'medium', description: 'Send email via outlook.live.com using a deterministic CDP recipe (with verified "Message sent" toast)', narration: 'Sending via Outlook web', actionClass: 'destructive_send' },
   gmail_web_send_email:   { tier: 4, cost: 'medium', description: 'Send email via mail.google.com using a deterministic CDP recipe (with verified "Message sent" snackbar)', narration: 'Sending via Gmail', actionClass: 'destructive_send' },
-  // clawd_task is L5 — plain-English desktop task delegation to clawdcursor
-  // for tasks that don't fit any L1-L4 native or recipe path.
-  clawd_task:             { tier: 5, cost: 'expensive', description: 'L5 LAST RESORT — delegate a plain-English desktop task to clawdcursor when no native tool, browser recipe, or installed skill fits', actionClass: 'destructive_exec' },
 
   // ── v0.14.0 additions: ClawHub skill registry ──
   // darwin added 2026-06-13: clawhub.ts is cross-platform (ditto extraction +
