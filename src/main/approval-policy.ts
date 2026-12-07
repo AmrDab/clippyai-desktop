@@ -13,7 +13,7 @@
  * or the task did not come from the user, or the user picked Cautious / an
  * explicit "approve" for the class. The hard blocklist (shell-guard.ts) still
  * refuses at execution whatever this says. Skill installs, purchases, sends,
- * payments, http_request and clawd_task keep asking exactly as before. A
+ * payments and http_request keep asking exactly as before. A
  * governor-escalated click or key asks too, with one exception: the user's
  * own message asked for a send or a delete and the control is a Send-type or
  * Delete-type one (isRequestedEscalation). A purchase always asks.
