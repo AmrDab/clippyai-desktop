@@ -11,7 +11,7 @@ import { createLogger } from './logger';
 // was a false alarm and that lazy require got tree-shaken in alpha.11).
 import * as windowFollowMod from './window-follow';
 import * as quitState from './quit-state';
-import { clampRectToDisplay, rectNeedsClamp } from './window-geometry';
+import { clampRectToDisplay, clampMoveToDisplay, rectNeedsClamp } from './window-geometry';
 import { appIconPath } from './app-icon';
 
 const log = createLogger('Window');
@@ -238,6 +238,17 @@ export function createWindow(): BrowserWindow {
   // Which side the bubble body last rendered on, so we only message the
   // renderer when it actually flips.
   let currentSide: BubbleSide = 'above';
+  // The size the window was last given. A drag re-applies it on every step:
+  // at a fractional display scale (225%) setPosition, and getSize + setBounds,
+  // grew the window by about a pixel per step, which pushed Clippy (pinned to
+  // the bottom-right corner) away from the cursor and back down from the top.
+  let sizeNow = { width: CLIPPY_WIDTH, height: CLIPPY_HEIGHT };
+  // Where the last move put the window. At a fractional scale getPosition
+  // reads most positions back one pixel lower, so steps taken from the
+  // read-back doubled every small move up or left and lost every small move
+  // down or right. The next step starts from this instead, unless something
+  // else has moved the window since.
+  let movedTo: { x: number; y: number } | null = null;
 
   function resizeTo(state: BubbleSizeState): void {
     if (win.isDestroyed()) return;
@@ -263,6 +274,7 @@ export function createWindow(): BrowserWindow {
       const rect = clampRectToDisplay({ x: origin.x, y: origin.y, width: newW, height: newH }, display);
       log.debug('Bubble window collapse', { to: state, restored: origin, rect });
       win.setBounds(rect);
+      sizeNow = { width: rect.width, height: rect.height };
       collapsedOrigin = null;
       placedAt = null;
       currentSize = state;
@@ -301,6 +313,7 @@ export function createWindow(): BrowserWindow {
     const rect = clampRectToDisplay({ x: newX, y: newY, width: newW, height: newH }, display);
     log.debug('Bubble window resize', { from: currentSize, to: state, oldSize: [oldW, oldH], newSize: [newW, newH], side, rect });
     win.setBounds(rect);
+    sizeNow = { width: rect.width, height: rect.height };
     notePlaced();
     currentSize = state;
     setBubbleSide(win, side);
@@ -341,20 +354,27 @@ export function createWindow(): BrowserWindow {
   ipcMain.on('collapse-window', () => resizeTo('collapsed'));
 
   // Window drag movement — with bounds checking
-  ipcMain.on('move-window', (_event, deltaX: number, deltaY: number) => {
+  ipcMain.on('move-window', (_event, deltaX: number, deltaY: number, held?: boolean) => {
     if (win.isDestroyed()) return;
-    const [x, y] = win.getPosition();
-    const [w, h] = win.getSize();
+    const [readX, readY] = win.getPosition();
+    const near = movedTo !== null && Math.abs(movedTo.x - readX) <= 1 && Math.abs(movedTo.y - readY) <= 1;
+    const { x, y } = near && movedTo ? movedTo : { x: readX, y: readY };
+    const { width: w, height: h } = sizeNow;
     // v0.20.0-alpha.14 — clamp against the display the window is on, not
     // the primary display, so drags across a multi-monitor setup don't get
     // yanked back. Keep at least half the window on screen horizontally and
     // never let the top edge leave the work area.
-    const target = { x: x + deltaX, y: y + deltaY };
-    const display = screen.getDisplayNearestPoint({ x: Math.round(target.x + w / 2), y: Math.round(target.y + h / 2) });
-    const wa = display.workArea;
-    const newX = Math.max(wa.x - w / 2, Math.min(wa.x + wa.width - w / 2, target.x));
-    const newY = Math.max(wa.y, Math.min(wa.y + wa.height - h / 2, target.y));
-    win.setPosition(Math.round(newX), Math.round(newY));
+    const target = { x: x + deltaX, y: y + deltaY, width: w, height: h };
+    // While the user holds Clippy, the display is the one the cursor is on:
+    // the window's centre cannot cross a top edge (see clampMoveToDisplay),
+    // so a monitor above was unreachable. Other moves (inertia, play-tag)
+    // stay on the display the window is on.
+    const display = held === true
+      ? screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+      : screen.getDisplayNearestPoint({ x: Math.round(target.x + w / 2), y: Math.round(target.y + h / 2) });
+    const pos = clampMoveToDisplay(target, display);
+    win.setBounds({ x: pos.x, y: pos.y, width: w, height: h });
+    movedTo = pos;
     // The user is repositioning the sprite — its pre-expand origin is now
     // wherever they dropped it, so forget any stored collapse origin.
     if (currentSize === 'collapsed') collapsedOrigin = null;

@@ -283,8 +283,8 @@ contextBridge.exposeInMainWorld('clippy', {
     ipcRenderer.on('power-pass', (_e, active) => cb(!!active));
   },
 
-  moveWindow: (deltaX: number, deltaY: number) => {
-    ipcRenderer.send('move-window', deltaX, deltaY);
+  moveWindow: (deltaX: number, deltaY: number, held?: boolean) => {
+    ipcRenderer.send('move-window', deltaX, deltaY, held === true);
   },
 
   expandWindow: () => {

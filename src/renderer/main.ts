@@ -829,7 +829,7 @@ async function init(): Promise<void> {
     const dy = e.screenY - dragStartY;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
       hasMoved = true;
-      window.clippy.moveWindow(dx, dy);
+      window.clippy.moveWindow(dx, dy, true);
       // Record sample for velocity. Keep ring buffer ≤ 8 entries (200-300ms
       // of motion at 60Hz mousemove); older samples get dropped to keep
       // velocity reactive to recent flick direction, not the whole drag.
