@@ -318,7 +318,7 @@ interface Window {
     showContextMenu: (ruleId?: string) => void;
     /** v0.19.0 — append a rule_id to the suggestion denylist */
     addSuggestionDenylist?: (ruleId: string) => Promise<boolean>;
-    moveWindow: (deltaX: number, deltaY: number) => void;
+    moveWindow: (deltaX: number, deltaY: number, held?: boolean) => void;
     expandWindow: () => void;
     collapseWindow: () => void;
     /** v0.19.0 PR-2.1 — state-keyed window resize for bubble v2 (compact/standard/expanded each map to a different window dimension so the bubble doesn't clip) */

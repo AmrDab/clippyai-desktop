@@ -23,3 +23,20 @@ export function rectNeedsClamp(rect: Rectangle, display: WorkAreaLike): boolean 
   const c = clampRectToDisplay(rect, display);
   return c.x !== rect.x || c.y !== rect.y;
 }
+
+/**
+ * Where one step of a move may put the window on `display`: at least half of
+ * it stays on screen sideways and at the bottom, and the top edge never
+ * leaves the work area.
+ *
+ * For a drag the caller passes the display under the CURSOR. Picked by the
+ * window's centre, a window could not enter a monitor that sits above (its
+ * centre would have to cross the edge this clamp holds its top under), nor
+ * leave one whose taskbar lies between its work area and the next monitor.
+ */
+export function clampMoveToDisplay(rect: Rectangle, display: WorkAreaLike): { x: number; y: number } {
+  const wa = display.workArea;
+  const x = Math.max(wa.x - rect.width / 2, Math.min(wa.x + wa.width - rect.width / 2, rect.x));
+  const y = Math.max(wa.y, Math.min(wa.y + wa.height - rect.height / 2, rect.y));
+  return { x: Math.round(x), y: Math.round(y) };
+}
