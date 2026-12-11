@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, globalShortcut, crashReporter, powerMonitor, shell } from 'electron';
+import { decidePower, isSleepTrigger, type PowerState, type PowerTrigger } from './power-wake';
 import { installNavigationGuards } from './nav-guard';
 import fs from 'fs';
 import path from 'path';
@@ -462,45 +463,47 @@ app.whenReady().then(async () => {
  *   Linux    — suspend, resume (lock-screen support varies by DE)
  */
 let _powerMonitorWired = false;
-let _modeBeforeSuspend: 'awake' | 'sleep' | null = null;
+let _power: PowerState = { autoSlept: false, locked: false };
 
 function wirePowerMonitor(brainRef: Brain, mw: BrowserWindow): void {
   if (_powerMonitorWired) return;
   _powerMonitorWired = true;
 
-  const goToSleep = (trigger: string): void => {
-    if (brainRef.getMode() === 'sleep') {
-      log.info('PowerMonitor.suspend_noop', { trigger, reason: 'already_sleeping' });
-      return;
-    }
-    _modeBeforeSuspend = 'awake';
-    log.info('PowerMonitor.suspend → sleep', { trigger });
-    brainRef.setMode('sleep');
-    if (!mw.isDestroyed()) mw.webContents.send('mode-change', 'sleep');
+  // The OS's own answer, for a lock no event announced (Clippy started in a
+  // locked session; a resume that lands on the lock screen).
+  const systemLocked = (): boolean => {
+    try { return powerMonitor.getSystemIdleState(1) === 'locked'; } catch { return false; }
   };
 
-  const wakeIfWeSlept = (trigger: string): void => {
-    if (_modeBeforeSuspend !== 'awake') {
-      log.info('PowerMonitor.resume_noop', { trigger, reason: 'was_not_auto_slept' });
+  const onPower = (trigger: PowerTrigger): void => {
+    const d = decidePower(_power, trigger, brainRef.getMode() === 'sleep', systemLocked());
+    _power = d.state;
+    const sleepSide = isSleepTrigger(trigger);
+    if (d.action === 'none') {
+      // The watchdog asks every few seconds; only real events are worth a line.
+      if (trigger !== 'activity-watchdog') log.info(sleepSide ? 'PowerMonitor.suspend_noop' : 'PowerMonitor.resume_noop', { trigger, reason: d.reason });
       return;
     }
-    _modeBeforeSuspend = null;
-    log.info('PowerMonitor.resume → awake', { trigger });
-    brainRef.setMode('awake');
-    if (!mw.isDestroyed()) mw.webContents.send('mode-change', 'awake');
+    log.info(d.action === 'sleep' ? 'PowerMonitor.suspend → sleep' : 'PowerMonitor.resume → awake', { trigger });
+    const mode = d.action === 'sleep' ? 'sleep' : 'awake';
+    brainRef.setMode(mode);
+    if (!mw.isDestroyed()) mw.webContents.send('mode-change', mode);
   };
 
-  powerMonitor.on('suspend', () => goToSleep('suspend'));
-  powerMonitor.on('resume', () => wakeIfWeSlept('resume'));
-  powerMonitor.on('lock-screen', () => goToSleep('lock-screen'));
-  powerMonitor.on('unlock-screen', () => wakeIfWeSlept('unlock-screen'));
+  powerMonitor.on('suspend', () => onPower('suspend'));
+  powerMonitor.on('resume', () => onPower('resume'));
+  powerMonitor.on('lock-screen', () => onPower('lock-screen'));
+  powerMonitor.on('unlock-screen', () => onPower('unlock-screen'));
+  // Started while the screen is locked (Windows restarts apps before the
+  // sign-in after an update): no lock-screen event will come for this lock.
+  if (systemLocked()) onPower('started-locked');
 
   // Wake-on-activity watchdog. macOS can fire a spurious `suspend` with NO
   // matching `resume` (observed: resume → suspend 1.4s later → stuck asleep
   // 51 min while the user kept working). Since wake otherwise only happens on
   // an OS resume/unlock, Clippy gets stranded asleep — and an asleep Clippy
   // stops following windows ("can't switch between windows"). Safety net: if we
-  // auto-slept (_modeBeforeSuspend==='awake') but the user is clearly active
+  // auto-slept (_power.autoSlept) but the user is clearly active
   // (low system idle), wake back up. Only ever undoes OUR auto-sleep; a real
   // system sleep suspends this process so the timer doesn't run.
   const WAKE_WATCHDOG_MS = 4000;
@@ -508,9 +511,11 @@ function wirePowerMonitor(brainRef: Brain, mw: BrowserWindow): void {
   setInterval(() => {
     try {
       if (brainRef.getMode() !== 'sleep') return;
-      if (_modeBeforeSuspend !== 'awake') return; // honor manual/real sleeps
+      if (!_power.autoSlept) return; // honor manual/real sleeps
+      // Activity at the lock screen is the password being typed: onPower
+      // keeps him asleep until the unlock.
       if (powerMonitor.getSystemIdleTime() <= WAKE_ON_ACTIVITY_IDLE_SEC) {
-        wakeIfWeSlept('activity-watchdog');
+        onPower('activity-watchdog');
       }
     } catch { /* non-fatal */ }
   }, WAKE_WATCHDOG_MS);
