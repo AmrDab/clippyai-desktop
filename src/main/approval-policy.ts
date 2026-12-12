@@ -141,6 +141,15 @@ const REMOTE_OR_SECRET: Rule[] = [
   { why: 'runs a command held in a variable', re: rx(CS + String.raw`(?:(?:[&.]\s*)?(?:%{1,2}~?\w+%?|!\w+!)|[&.]\s*[$(])`) },
   { why: 'starts a process indirectly', re: rx(String.raw`\bwmic(?:\.exe)?\b[^\r\n]*\bcall\b|\b(?:invoke-wmimethod|invoke-cimmethod|iwmi|icim)\b|\bwin32_process\b|\b(?:start-job|register-scheduledtask|register-objectevent|new-pssession|invoke-command|icm)\b`) },
   { why: 'calls .NET or COM directly', re: rx(String.raw`\[[\w.]*\b(?:io|net|reflection|diagnostics|runtime|management|win32|security|convert|activator|scriptblock|appdomain|type|environment|text\.encoding|marshal|assembly|file|directory|process)\b[\w.]*\]\s*::|\badd-type\b|\bnew-object\s+(?:-com(?:object)?\b|(?:-typename\s+)?(?:system\.)?(?:io|net|diagnostics|management)\.)`) },
+  // 2026-12 audit — code built at run time and handed to another interpreter
+  // passed every rule above: Start-Process powershell -ArgumentList ('-c Remo'+'ve-Item ...'),
+  // and AppleScript `tell application "Terminal" to do script ("r" & "m -rf ~")`.
+  // The literal text never names the command that runs, so these always ask.
+  { why: 'starts another interpreter or passes it arguments', re: rx(String.raw`\b(?:start-process|saps)\b[^\r\n]*?(?:\s-(?:argumentlist|args|arg)\b|\b(?:powershell|pwsh|cmd|bash|sh|zsh|wsl|python[0-9.]*|py|node|osascript|wscript|cscript|mshta)(?:\.exe)?(?![\w-]))`) },
+  { why: 'starts another interpreter or passes it arguments', re: rx(CS + String.raw`start\s+(?:""\s+)?(?:\/\w+\s+)*(?:powershell|pwsh|cmd|bash|wsl|wscript|cscript|python[0-9.]*|node)(?:\.exe)?(?![\w-])`) },
+  { why: 'runs code built at run time', re: rx(String.raw`\b(?:iex|invoke-expression)(?![\w-])|\[scriptblock\]|\.invoke\s*\(`) },
+  { why: 'runs code built at run time', re: rx(String.raw`(?:'[^'\r\n]*'|"[^"\r\n]*")\s*(?:\+|&|\.\.)\s*(?:'|"|\$)`) },
+  { why: 'AppleScript runs a script or drives another app', re: rx(String.raw`\b(?:do\s+script|run\s+script|do\s+javascript|load\s+script|store\s+script)\b|\btell\s+application\s+["']?(?:terminal|iterm2?|system\s+events|script\s+editor)\b`) },
   { why: 'looks things up over the network', re: rx(CS + String.raw`(?:nslookup|dig|host|resolve-dnsname|test-netconnection|tnc|finger|tftp)(?:\.exe)?${END}`) },
   { why: 'reads a secret location', re: rx(String.raw`(?:^|[\s\\/"'=(~])\.(?:ssh|aws|gnupg|azure|kube|docker)(?![\w-])|\.git-credentials|\.netrc\b|\.npmrc\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b`) },
   { why: 'reads a secret location', re: rx(String.raw`[\\/]user data(?![\w-])|\b(?:login data|cookies\.sqlite|logins\.json|key[34]\.db)\b|agent-server\.json|microsoft[\\/](?:credentials|protect|vault)\b|\b(?:cmdkey|vaultcmd)\b|\.(?:pem|key|pfx|p12|kdbx|ppk)(?![\w-])`) },
