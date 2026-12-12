@@ -798,7 +798,7 @@ if (btnResetApp) {
 
 // Plan features display
 const PLAN_FEATURES_MAP: Record<string, string[]> = {
-  free: ['Chat & questions', 'Web-grounded answers', '100K tokens/month'],
+  free: ['Chat & questions', 'Web-grounded answers', '3 Power tasks a day', '200K tokens/month'],
   power: ['Everything in Free', 'Desktop automation', 'Browser control', 'Multi-monitor', 'Custom personas', 'Priority support', '5M tokens/month'],
   max: ['Everything in Power', 'Premium voice (600 min/mo)', 'Smarter brain (deep reasoning)', 'Early access', '20M tokens/month'],
   // Legacy tiers — retained so users on grandfathered plans still see a sane list.
