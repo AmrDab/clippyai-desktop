@@ -5157,7 +5157,20 @@ async function cdpConnect(params: Record<string, unknown>): Promise<ToolResult> 
       };
     }
   }
+  // The debug browser is Clippy's own Edge window, not the user's: a blank tab
+  // here means the page the user is on is not reachable over CDP. Said once,
+  // plainly, so the model goes to their window instead of hunting tabs (owner's
+  // job-form task, 2026-12-12: two steps lost on a blank debug tab, twice).
+  if (isBlankPageUrl(result.url)) {
+    return { text: `Connected to Clippy's own browser window (blank tab). It is separate from the user's browser: the tabs they already have open are NOT here. For a page already on their screen, use read_screen and smart_type / smart_click on their window. Use this browser only to open a site yourself.` };
+  }
   return { text: `Connected to "${result.title}" at ${result.url}` };
+}
+
+/** about:blank and the Edge/Chrome new-tab pages. */
+export function isBlankPageUrl(url: string | undefined): boolean {
+  const u = (url ?? '').trim().toLowerCase();
+  return u === '' || u === 'about:blank' || /^(edge|chrome):\/\/(newtab|new-tab-page)\/?$/.test(u) || u.startsWith('chrome-search://local-ntp');
 }
 
 async function cdpPageContext(_params: Record<string, unknown>): Promise<ToolResult> {
