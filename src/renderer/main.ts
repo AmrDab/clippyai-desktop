@@ -227,7 +227,7 @@ async function init(): Promise<void> {
       // perk, not a nag). Clicking re-runs the last request with
       // power_pass:true on every turn of that task (brain.ts).
       bubbleCtrl.speakWithActions(safeText, [
-        { label: "⚡ Use today's free Power request", variant: 'primary', onClick: () => {
+        { label: "⚡ Use a free Power request", variant: 'primary', onClick: () => {
           bubbleCtrl.showThinking();
           clippyCtrl.think();
           void window.clippy.usePowerPass?.();
