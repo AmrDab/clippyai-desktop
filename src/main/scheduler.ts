@@ -1,149 +1,239 @@
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, app, powerMonitor, shell } from 'electron';
+import Store from 'electron-store';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import type { Brain } from './brain';
-import { brainSettingsStore } from './brain';
+import { brainSettingsStore, getUserProfile } from './brain';
 import { createLogger } from './logger';
 import { afterApprovals } from './approval';
+import { isBubbleBusy } from './ui-busy';
+import * as lm from './little-moments';
 
 const log = createLogger('Scheduler');
 
 /**
- * v0.16.1 — Time-based liveliness scheduler.
+ * Scripted "little moments" (little-moments.ts): breaks, housekeeping and
+ * time-of-day lines, with NO model call. Was three fixed pings (v0.16.1)
+ * gated on Proactive Mode, so users with AI tips off never saw them; they now
+ * have their own switch, littleMomentsEnabled (owner 2026-12-13).
  *
- * Why setInterval and not node-cron?
- *   We have three fixed daily events, no per-skill cron strings yet, and
- *   adding a runtime dep + native binding for ~3 hard-coded checks is
- *   over-engineering. If we later add user-defined scheduled skills with
- *   arbitrary cron expressions, we can swap the body of tick() for a
- *   node-cron registry. The public surface (start/stop) stays the same.
- *
- * Events:
- *   - 09:00 daily, app awake → morning greeting (Wave, "Good morning!")
- *   - Every 2 hr during 9-17 weekdays, app awake → stretch reminder
- *   - 17:30 weekdays, app awake → wrap-up tip
- *
- * Once-per-day gating: each event tracks its last-fired YYYY-MM-DD locally.
- * If the app is closed when an event would have fired, it does NOT fire on
- * the next launch (we don't want "Good morning at 6pm because you opened me
- * late"). Stretch reminder is interval-based not date-based — it fires the
- * NEXT time the 2-hour cadence aligns within the work-hours window.
+ * One tick a minute. A moment shows only when the user is at the PC but not
+ * mid-input, Clippy is awake and not on a task, nothing is in the bubble, and
+ * the user has not chatted in the last 10 minutes.
  */
 
-type EventName = 'morning_greeting' | 'wrap_up_tip' | 'stretch_break';
-
-interface SchedulerState {
-  lastFiredDate: Partial<Record<EventName, string>>;
-  lastStretchAt: number;
-}
-
-const state: SchedulerState = {
-  lastFiredDate: {},
-  lastStretchAt: 0,
-};
-
-// v0.16.2 — was 55 min, bumped to 2hr per user feedback that v0.16.1 was
-// over-animating. A stretch chime every 55 min while the user is heads-down
-// on a task is more annoying than helpful. 2hr lines up with the "Pomodoro
-// long break" cadence — three 25-min focus blocks plus shorter breaks.
-const STRETCH_INTERVAL_MS = 120 * 60 * 1000;
-const TICK_MS = 60 * 1000; // 1 minute resolution is plenty for daily events
+const TICK_MS = 60 * 1000;
+const FIRST_TICK_MS = 2 * 60 * 1000; // never on top of the launch greeting
+const RECENT_CHAT_MS = 10 * 60 * 1000;
+const PRESENT_MAX_IDLE_SEC = 120; // away: nobody to talk to
+const MID_INPUT_IDLE_SEC = 3; // typing or moving right now: wait
+const SCAN_EVERY_MS = 30 * 60 * 1000;
+const OLD_DOWNLOAD_DAYS = 30;
+const PARTIAL = /\.(crdownload|part|partial|tmp|download)$/i;
 
 let timer: NodeJS.Timeout | null = null;
+let firstTimer: NodeJS.Timeout | null = null;
+let focusStart = 0;
+let battery: { pct: number | null } = { pct: null };
+let disk: { at: number; gb: number | null } = { at: 0, gb: null };
+let downloads: { at: number; v: lm.MomentContext['oldDownloads'] } = { at: 0, v: null };
 
-function ymd(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const store = new Store<{ state: lm.MomentsState }>({ name: 'little-moments', defaults: { state: lm.emptyState() } });
+let state: lm.MomentsState = store.get('state') ?? lm.emptyState();
+const save = (): void => { try { store.set('state', state); } catch (err) { log.warn('save failed', { err: String(err) }); } };
+
+function momentsEnabled(): boolean {
+  return brainSettingsStore.get('littleMomentsEnabled') !== false;
 }
 
-function fire(
-  win: BrowserWindow,
-  event: EventName,
-  text: string,
-  animate: string,
-): void {
+/** Battery level reported by the renderer (navigator.getBattery). */
+export function setBatteryLevel(pct: unknown): void {
+  battery = { pct: typeof pct === 'number' && pct >= 0 && pct <= 100 ? Math.round(pct) : null };
+}
+
+async function freeDiskGB(now: number): Promise<number | null> {
+  if (now - disk.at < SCAN_EVERY_MS) return disk.gb;
+  disk.at = now;
+  try {
+    const s = await fs.promises.statfs(os.homedir());
+    disk.gb = (Number(s.bavail) * Number(s.bsize)) / 1e9;
+  } catch { disk.gb = null; }
+  return disk.gb;
+}
+
+function downloadsDir(): string {
+  try { return app.getPath('downloads'); } catch { return path.join(os.homedir(), 'Downloads'); }
+}
+
+/** Top-level files only, older than 30 days, not a download in progress. */
+async function oldDownloadFiles(): Promise<Array<{ full: string; size: number }>> {
+  const dir = downloadsDir();
+  const cutoff = Date.now() - OLD_DOWNLOAD_DAYS * 86_400_000;
+  const out: Array<{ full: string; size: number }> = [];
+  for (const ent of await fs.promises.readdir(dir, { withFileTypes: true })) {
+    if (!ent.isFile() || PARTIAL.test(ent.name) || ent.name.startsWith('.') || ent.name.toLowerCase() === 'desktop.ini') continue;
+    const full = path.join(dir, ent.name);
+    try {
+      const st = await fs.promises.stat(full);
+      if (st.mtimeMs < cutoff) out.push({ full, size: st.size });
+    } catch { /* gone or locked */ }
+  }
+  return out;
+}
+
+async function oldDownloads(now: number): Promise<lm.MomentContext['oldDownloads']> {
+  if (now - downloads.at < SCAN_EVERY_MS) return downloads.v;
+  downloads.at = now;
+  try {
+    const files = await oldDownloadFiles();
+    downloads.v = { count: files.length, gb: files.reduce((s, f) => s + f.size, 0) / 1e9 };
+  } catch { downloads.v = null; }
+  return downloads.v;
+}
+
+async function buildContext(now: number, idleSec: number): Promise<lm.MomentContext> {
+  focusStart = lm.nextFocusStart(focusStart, idleSec, now);
+  const d = new Date(now);
+  let onBattery = false;
+  try { onBattery = powerMonitor.isOnBatteryPower(); } catch { /* unsupported */ }
+  return {
+    now,
+    weekday: d.getDay(),
+    hour: d.getHours(),
+    focusMin: (now - focusStart) / 60_000,
+    onBattery,
+    batteryPct: battery.pct,
+    freeDiskGB: await freeDiskGB(now),
+    oldDownloads: await oldDownloads(now),
+    name: (getUserProfile().Name || '').split(/\s+/)[0] || '',
+  };
+}
+
+function fire(win: BrowserWindow, m: lm.Moment, text: string): void {
   if (win.isDestroyed()) return;
-  log.info('Scheduler.fire', { event, text });
+  log.info('Moment.show', { id: m.id, text });
+  const actions = m.buttons?.map((b) => ({ label: b.label, action: b.action, primary: !!b.primary }));
   // Not part of a task: wait for a pending "Can I ...?" prompt to be answered
   // first, or this bubble would replace it (which counts as Deny).
   afterApprovals(() => {
-    if (!win.isDestroyed()) win.webContents.send('clippy-speak', { text, animate });
+    if (!win.isDestroyed()) win.webContents.send('clippy-speak', { text, animate: m.animate, ruleId: `moment:${m.id}`, actions });
   });
-  // brain's onSpeak listener doesn't exist; clippy-speak goes straight to
-  // the renderer bubble + TTS. That's the same channel proactive tips use.
 }
 
-function tick(win: BrowserWindow, brain: Brain): void {
+async function tick(win: BrowserWindow, brain: Brain): Promise<void> {
   if (win.isDestroyed()) return;
-  if (brain.getMode() !== 'awake') return; // never wake-up to greet a sleeping Clippy
-  if (!brainSettingsStore.get('proactiveEnabled')) return; // Proactive Mode off = no unprompted pings
+  if (brain.getMode() !== 'awake') return; // never wake Clippy to talk
+  if (!momentsEnabled()) return;
+  if (brain.isBusy() || isBubbleBusy()) return;
+  const now = Date.now();
+  let idleSec = 0;
+  try { idleSec = powerMonitor.getSystemIdleTime(); } catch { /* unsupported */ }
+  const ctx = await buildContext(now, idleSec);
+  if (idleSec >= PRESENT_MAX_IDLE_SEC || idleSec < MID_INPUT_IDLE_SEC) return;
+  if (now - brain.lastUserMessageAt < RECENT_CHAT_MS) return;
+  const m = lm.pickMoment(ctx, state);
+  if (!m) return;
+  const text = lm.markShown(m, ctx, state);
+  save();
+  fire(win, m, text);
+}
 
-  const now = new Date();
-  const hour = now.getHours();
-  const minute = now.getMinutes();
-  const dow = now.getDay(); // 0 Sun ... 6 Sat
-  const today = ymd(now);
-
-  // ── Morning greeting: 09:00–09:14 window (so we catch it on the first
-  //    tick after 9am regardless of when in the minute we landed). Gated
-  //    once-per-day.
-  if (hour === 9 && minute < 15 && state.lastFiredDate.morning_greeting !== today) {
-    state.lastFiredDate.morning_greeting = today;
-    const greetings = [
-      "Good morning! Ready to tackle today? 📎",
-      "Morning! What's first on the list? ☕",
-      "Hey, good morning! I'm here whenever you need me. 📎",
-    ];
-    fire(win, 'morning_greeting', greetings[Math.floor(Math.random() * greetings.length)], 'Wave');
-    return; // don't double-fire stretch in the same tick
-  }
-
-  // ── Wrap-up tip: 17:30–17:44 window, weekdays only, once per day.
-  if (
-    dow >= 1 && dow <= 5 &&
-    hour === 17 && minute >= 30 && minute < 45 &&
-    state.lastFiredDate.wrap_up_tip !== today
-  ) {
-    state.lastFiredDate.wrap_up_tip = today;
-    const tips = [
-      "End of day! Any quick wins before you wrap up? 📎",
-      "It's about that time — anything I can help close out? 📎",
-      "Heading out? Want me to summarize what you worked on today? 📎",
-    ];
-    fire(win, 'wrap_up_tip', tips[Math.floor(Math.random() * tips.length)], 'GetAttention');
-    return;
-  }
-
-  // ── Stretch break: every 2 hr, weekdays 9-17, app awake. Interval-based
-  //    so it adapts to when the user actually opened the app.
-  if (dow >= 1 && dow <= 5 && hour >= 9 && hour < 17) {
-    if (state.lastStretchAt === 0) {
-      // First eligible tick — initialize so the first stretch doesn't fire
-      // immediately on launch.
-      state.lastStretchAt = Date.now();
-    } else if (Date.now() - state.lastStretchAt >= STRETCH_INTERVAL_MS) {
-      state.lastStretchAt = Date.now();
-      const stretches = [
-        "Time to stretch! Stand up for a minute? 📎",
-        "Quick break? Your eyes will thank you. 📎",
-        "Stretch time — shoulders and neck especially. 📎",
-      ];
-      fire(win, 'stretch_break', stretches[Math.floor(Math.random() * stretches.length)], 'GestureUp');
+/** A button on a moment's bubble was pressed. */
+export async function onMomentAction(win: BrowserWindow, id: string, action: string): Promise<void> {
+  lm.markAnswered(id, state);
+  save();
+  log.info('Moment.action', { id, action });
+  const say = (text: string, animate = 'Congratulate'): void => {
+    if (!win.isDestroyed()) win.webContents.send('clippy-speak', { text, animate });
+  };
+  if (action === 'open-youtube') {
+    await shell.openExternal('https://www.youtube.com/');
+  } else if (action === 'open-storage') {
+    await shell.openExternal(process.platform === 'darwin'
+      ? 'x-apple.systempreferences:com.apple.settings.Storage'
+      : 'ms-settings:storagesense');
+  } else if (action === 'tidy-downloads') {
+    const r = await tidyDownloads();
+    downloads.at = 0; // rescan next time
+    if (r.moved > 0) {
+      say(`Done! I moved ${r.moved} old ${r.moved === 1 ? 'file' : 'files'} into "${path.basename(r.folder)}". Nothing was deleted.`);
+      void shell.openPath(r.folder);
+    } else {
+      say('Nothing to move after all. Your Downloads folder is fine.', 'Explain');
     }
   }
 }
 
+/** Moves top-level Downloads files older than 30 days into "Old files <date>". Never deletes. */
+export async function tidyDownloads(): Promise<{ moved: number; folder: string }> {
+  const folder = path.join(downloadsDir(), `Old files ${lm.localDay(Date.now())}`);
+  const files = await oldDownloadFiles();
+  if (files.length === 0) return { moved: 0, folder };
+  await fs.promises.mkdir(folder, { recursive: true });
+  let moved = 0;
+  for (const f of files) {
+    const base = path.basename(f.full);
+    let dest = path.join(folder, base);
+    for (let i = 2; fs.existsSync(dest); i++) {
+      const ext = path.extname(base);
+      dest = path.join(folder, `${path.basename(base, ext)} (${i})${ext}`);
+    }
+    try { await fs.promises.rename(f.full, dest); moved++; } catch (err) { log.warn('tidy: skipped', { file: base, err: String(err) }); }
+  }
+  log.info('Moment.tidy', { moved, of: files.length });
+  return { moved, folder };
+}
+
+/** The moment's bubble closed with no button pressed. */
+export function onMomentIgnored(id: string): void {
+  const level = lm.markIgnored(id, state);
+  save();
+  log.info('Moment.ignored', { id, level });
+}
+
+/** "Less of this" from the right-click menu. */
+export function onLessOfThis(id: string): void {
+  const level = lm.lessOfThis(id, state);
+  save();
+  log.info('Moment.less', { id, level, off: level >= lm.LEVEL_OFF });
+}
+
+/** Settings switch turned back on: every moment comes back. */
+export function resetMomentLevels(): void {
+  lm.resetLevels(state);
+  save();
+  log.info('Moment.reset');
+}
+
 export function startScheduler(win: BrowserWindow, brain: Brain): void {
   stopScheduler();
-  // First tick after 30s so we don't slam the user with a greeting on app
-  // launch even if it's exactly 9:00. Subsequent ticks at TICK_MS cadence.
-  setTimeout(() => {
-    tick(win, brain);
-    timer = setInterval(() => tick(win, brain), TICK_MS);
-  }, 30_000);
+  const resetFocus = (): void => { focusStart = 0; };
+  try {
+    powerMonitor.on('lock-screen', resetFocus);
+    powerMonitor.on('suspend', resetFocus);
+  } catch { /* unsupported */ }
+  const run = (): void => { tick(win, brain).catch((err) => log.warn('tick failed', { err: String(err) })); };
+  // Dev runs only (never packaged): CLIPPY_MOMENTS=break,downloads-tidy shows
+  // those moments one by one, 45 s apart, without waiting for their triggers.
+  const forced = !app.isPackaged ? (process.env.CLIPPY_MOMENTS || '').split(',').map((x) => x.trim()).filter(Boolean) : [];
+  forced.forEach((id, i) => setTimeout(() => {
+    const m = lm.MOMENTS.find((x) => x.id === id);
+    if (!m) return;
+    void buildContext(Date.now(), 10).then((ctx) => {
+      const c = { ...ctx, batteryPct: ctx.batteryPct ?? 12, freeDiskGB: ctx.freeDiskGB !== null && ctx.freeDiskGB < 10 ? ctx.freeDiskGB : 8.4, focusMin: Math.max(ctx.focusMin, 95), oldDownloads: ctx.oldDownloads ?? { count: 0, gb: 0 } };
+      fire(win, m, lm.markShown(m, c, state));
+      save();
+    });
+  }, 15_000 + i * 45_000));
+  firstTimer = setTimeout(() => {
+    run();
+    timer = setInterval(run, TICK_MS);
+  }, FIRST_TICK_MS);
   log.info('Scheduler.started');
 }
 
 export function stopScheduler(): void {
-  if (timer) {
-    clearInterval(timer);
-    timer = null;
-  }
+  if (firstTimer) { clearTimeout(firstTimer); firstTimer = null; }
+  if (timer) { clearInterval(timer); timer = null; }
 }

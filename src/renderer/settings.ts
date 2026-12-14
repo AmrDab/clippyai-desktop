@@ -58,6 +58,7 @@ navItems.forEach((item) => {
 const proactiveIntervalRange = document.getElementById('setting-proactive-interval') as HTMLInputElement;
 const proactiveIntervalValue = document.getElementById('proactive-interval-value')!;
 const proactiveToggle = document.getElementById('setting-proactive') as HTMLInputElement;
+const momentsToggle = document.getElementById('setting-moments') as HTMLInputElement | null;
 const voiceSelect = document.getElementById('setting-voice') as HTMLSelectElement;
 const speechRateRange = document.getElementById('setting-speech-rate') as HTMLInputElement;
 const speechRateValue = document.getElementById('speech-rate-value')!;
@@ -88,6 +89,7 @@ populateVoices();
 async function loadConfig(): Promise<void> {
   const config = await window.clippy.getConfig();
   proactiveToggle.checked = config.proactiveEnabled as boolean;
+  if (momentsToggle) momentsToggle.checked = config.littleMomentsEnabled !== false;
 
   // Dynamic version from app
   const versionEl = document.getElementById('app-version');
@@ -419,6 +421,10 @@ proactiveIntervalRange.addEventListener('input', () => {
 
 proactiveToggle.addEventListener('change', () => {
   window.clippy.updateSettings({ proactiveEnabled: proactiveToggle.checked });
+});
+
+momentsToggle?.addEventListener('change', () => {
+  window.clippy.updateSettings({ littleMomentsEnabled: momentsToggle.checked });
 });
 
 voiceSelect.addEventListener('change', () => {

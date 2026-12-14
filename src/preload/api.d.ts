@@ -64,6 +64,10 @@ interface Window {
     /** Upgrade via /v1/checkout in main. 'needs_email' = the email screen was opened first. */
     upgrade: (plan: 'power' | 'max') => Promise<{ status: 'needs_email' } | { status: 'opened' } | { status: 'updating' } | { status: 'already'; plan: string } | { status: 'error'; message: string }>;
     setBubbleBusy: (busy: boolean) => void;
+    /** Little moments (scheduler.ts): a button pressed, a bubble closed unanswered, the battery level. */
+    momentAction?: (id: string, action: string) => void;
+    momentIgnored?: (id: string) => void;
+    reportBattery?: (pct: number | null) => void;
     onPlanChanged: (cb: (plan: string) => void) => void;
     saveLicense: (key: string, plan: string, buddyName: string, ttsVoice: string) => Promise<boolean>;
     /** Full local reset → relaunch into onboarding. Main shows a native
@@ -159,7 +163,7 @@ interface Window {
 
     // ── Speech / TTS
     // v0.19.0 — ruleId present when a deterministic rule fired the tip
-    onSpeak: (cb: (payload: { text: string; animate: string; ruleId?: string; tint?: 'info' | 'warning' | 'error' | 'success' }) => void) => void;
+    onSpeak: (cb: (payload: { text: string; animate: string; ruleId?: string; tint?: 'info' | 'warning' | 'error' | 'success'; actions?: Array<{ label: string; action: string; primary?: boolean }> }) => void) => void;
     /** A streamed reply's text so far (live, not history, not spoken); '' clears it. The next onSpeak replaces it. */
     onSpeakPartial?: (cb: (payload: { taskId: string; text: string }) => void) => void;
     /** feat/pricing-free-tier — token-cap upsell for capped free users. */

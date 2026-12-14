@@ -593,6 +593,8 @@ export function isProfileSetUp(): boolean {
 interface BrainSettings {
   proactiveInterval: number;
   proactiveEnabled: boolean;
+  /** Scripted little moments (scheduler.ts): no model call. Separate from AI tips. */
+  littleMomentsEnabled: boolean;
   /** v0.12.3 — quiet time after Clippy speaks proactively. Was hardcoded
    *  to 600_000 (10 min) — the actual reason "Clippy stays silent" per
    *  UX audit finding #5. Now exposed in Settings UI. 0 = no cooldown. */
@@ -671,6 +673,7 @@ const settingsStore = new Store<BrainSettings>({
   defaults: {
     proactiveInterval: 180000, // 3 minutes (was 5, owner 2026-11-12: start conversations a bit more often; 30s was far too frequent)
     proactiveEnabled: true,
+    littleMomentsEnabled: true,
     // v0.16.0 — was 600_000 (10 min). Per proactive-silence diagnostic:
     // across 5 reports zero successful proactive utterances reached the
     // user, partly because the default 10-min cooldown after every fire
@@ -1089,6 +1092,9 @@ export class Brain {
     return this.isExecuting;
   }
 
+  /** When the user last sent a message (scheduler.ts stays quiet for a while after). */
+  lastUserMessageAt = 0;
+
   /** First-run script: the name question is on screen; the next message is checked as a name (first-run.ts). */
   beginNameQuestion(): void {
     this.firstRun = FIRST_RUN_ASKING;
@@ -1182,6 +1188,7 @@ export class Brain {
     // v0.11.28 — task correlation id. Set as the logger's current task so every
     // log line emitted by brain/tools/scripts under this user request shares it.
     // Cleared in finally{} so post-task lines don't bleed into a stale id.
+    this.lastUserMessageAt = Date.now();
     const task_id = randomUUID();
     setCurrentTaskId(task_id);
     log.info('User.message', { text: text.substring(0, 200), length: text.length, task_id });

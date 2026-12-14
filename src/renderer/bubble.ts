@@ -345,7 +345,7 @@ export class BubbleController {
     this.bubble.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      window.clippy.showContextMenu();
+      window.clippy.showContextMenu(this.contextRuleId);
     });
 
     // ── Smart positioning / avoidance ──────────────────────────────
@@ -357,6 +357,9 @@ export class BubbleController {
   // ───────────────────────────────────────────────────────────────────
   // v0.19.0 — public state + tint API
   // ───────────────────────────────────────────────────────────────────
+
+  /** The rule or moment id of what Clippy last said (right-click "Less of this"). */
+  contextRuleId: string | undefined;
 
   /**
    * Switch to a new visual state. Manages keyboard focus when entering

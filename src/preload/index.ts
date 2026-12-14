@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld('clippy', {
   savePersona: (buddyName: string, ttsVoice: string) => ipcRenderer.invoke('save-persona', buddyName, ttsVoice),
   // Bubble reports "user is mid-conversation" (draft, open chat, prompt waiting) so main doesn't interrupt.
   setBubbleBusy: (busy: boolean) => ipcRenderer.send('bubble-busy', busy),
+  momentAction: (id: string, action: string) => ipcRenderer.send('moment-action', id, action),
+  momentIgnored: (id: string) => ipcRenderer.send('moment-ignored', id),
+  reportBattery: (pct: number | null) => ipcRenderer.send('battery-level', pct),
   onPlanChanged: (cb: (plan: string) => void) => {
     ipcRenderer.on('plan-changed', (_e, plan) => cb(plan));
   },

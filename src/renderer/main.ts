@@ -171,16 +171,38 @@ async function init(): Promise<void> {
   // "Don't suggest this again" in the context menu knows which rule to deny.
   let currentRuleId: string | undefined;
 
-  window.clippy.onSpeak(({ text, animate, ruleId, tint }) => {
+  window.clippy.onSpeak(({ text, animate, ruleId, tint, actions }) => {
     const safeText = text || '';
-    if (safeText) {
+    const momentId = ruleId?.startsWith('moment:') ? ruleId.slice('moment:'.length) : '';
+    if (safeText && momentId && actions?.length) {
+      // A scripted little moment with buttons (scheduler.ts). Closing it with
+      // no button pressed counts as ignored; three in a row = "less of this".
+      bubbleCtrl.speakWithActions(safeText, actions.map((a) => ({
+        label: a.label,
+        variant: a.primary ? 'primary' as const : 'ghost' as const,
+        onClick: () => {
+          window.clippy.momentAction?.(momentId, a.action);
+          bubbleCtrl.hide();
+        },
+      })), { tint: 'default', onDismiss: () => window.clippy.momentIgnored?.(momentId) });
+      tts.speak(safeText);
+    } else if (safeText) {
       bubbleCtrl.speak(safeText, tint ? { tint } : {});
       tts.speak(safeText);
     }
     if (animate) clippyCtrl.playNamed(animate);
-    // Track rule source for context-menu "Don't suggest this again".
+    // Track rule source for context-menu "Don't suggest this again" / "Less of this".
     currentRuleId = ruleId;
+    bubbleCtrl.contextRuleId = ruleId;
   });
+
+  // Battery level for the low-battery moment (Electron has no API for it in main).
+  void (navigator as Navigator & { getBattery?: () => Promise<{ level: number; addEventListener: (e: string, f: () => void) => void }> })
+    .getBattery?.().then((b) => {
+      const report = (): void => window.clippy.reportBattery?.(Math.round(b.level * 100));
+      report();
+      b.addEventListener('levelchange', report);
+    }).catch(() => { /* no battery API: the moment never fires */ });
 
   // A streamed reply arriving: live text only (no voice, no history); the
   // onSpeak above replaces it with the final reply.

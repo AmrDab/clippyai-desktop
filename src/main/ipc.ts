@@ -6,6 +6,7 @@ import { createLogger, serializeErr, ingestRendererLog, readCurrentLog } from '.
 import * as telemetry from './telemetry';
 import * as accountMod from './account';
 import { setBubbleBusy } from './ui-busy';
+import { onMomentAction, onMomentIgnored, onLessOfThis, resetMomentLevels, setBatteryLevel } from './scheduler';
 import { uiLang } from './lang';
 import { t } from './i18n';
 import { isSafeInboxUrl } from './email-suggest';
@@ -290,6 +291,19 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
 
   ipcMain.on('bubble-busy', (_event, busy: unknown) => setBubbleBusy(busy === true));
 
+  // Little moments: a button on a moment's bubble, a bubble closed with no
+  // answer, and the battery level (navigator.getBattery in the renderer).
+  const MOMENT_ID = /^[a-z-]{1,40}$/;
+  const MOMENT_ACTIONS = new Set(['open-youtube', 'tidy-downloads', 'open-storage', 'dismiss']);
+  ipcMain.on('moment-action', (_event, id: unknown, action: unknown) => {
+    if (typeof id !== 'string' || !MOMENT_ID.test(id) || typeof action !== 'string' || !MOMENT_ACTIONS.has(action)) return;
+    void onMomentAction(mainWindow, id, action).catch((err) => log.warn('moment action failed', serializeErr(err)));
+  });
+  ipcMain.on('moment-ignored', (_event, id: unknown) => {
+    if (typeof id === 'string' && MOMENT_ID.test(id)) onMomentIgnored(id);
+  });
+  ipcMain.on('battery-level', (_event, pct: unknown) => setBatteryLevel(pct));
+
   // Upgrade (onboarding, Settings, the bubble): checkout via main, then poll for the new plan.
   ipcMain.handle('account:upgrade', async (_event, plan: unknown) => {
     try {
@@ -340,6 +354,7 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
       ttsVoice: getTtsVoice(),
       proactiveInterval: brainSettingsStore.get('proactiveInterval'),
       proactiveEnabled: brainSettingsStore.get('proactiveEnabled'),
+      littleMomentsEnabled: brainSettingsStore.get('littleMomentsEnabled') !== false,
       // v0.12.3 — exposed cooldown + bubble auto-hide
       proactiveCooldownMs: brainSettingsStore.get('proactiveCooldownMs'),
       bubbleAutoHideMs: brainSettingsStore.get('bubbleAutoHideMs'),
@@ -416,6 +431,13 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
       // v0.18.0 — same shape as tray.ts:74 sends on this channel.
       mainWindow.webContents.send('proactive-toggle', enabled);
       refreshTrayTooltip(); // rebuilds the tray menu so its Proactive Mode checkbox matches
+    }
+    // Little moments (scheduler.ts): turning them back on brings back every
+    // moment the user had turned down with "Less of this".
+    if (settings.littleMomentsEnabled !== undefined) {
+      const enabled = Boolean(settings.littleMomentsEnabled);
+      if (enabled && brainSettingsStore.get('littleMomentsEnabled') === false) resetMomentLevels();
+      brainSettingsStore.set('littleMomentsEnabled', enabled);
     }
     // v0.12.3 — proactive cooldown after speaking. 0 = no cooldown.
     if (settings.proactiveCooldownMs !== undefined) {
@@ -1491,7 +1513,11 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
 
     // v0.19.0 — "Don't suggest this again" appears when the current visible
     // tip was fired by a deterministic rule (ruleId present).
-    if (ruleId && typeof ruleId === 'string') {
+    if (typeof ruleId === 'string' && /^moment:[a-z-]{1,40}$/.test(ruleId)) {
+      // A scripted little moment (scheduler.ts): back it off, three times = off.
+      const id = ruleId.slice('moment:'.length);
+      menuTemplate.push({ label: '🙅 Less of this', click: () => onLessOfThis(id) });
+    } else if (ruleId && typeof ruleId === 'string') {
       menuTemplate.push({
         label: "🚫 Don't suggest this again",
         click: () => {
