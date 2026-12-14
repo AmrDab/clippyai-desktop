@@ -7,6 +7,7 @@ import { t, isLang, type Key, type Lang } from '../main/i18n';
 import { VOICE_ACCELERATOR_DEFAULT, acceleratorLabel } from '../main/hotkey-defs';
 import { EASE_OUT, DUR, reducedMotion } from './motion';
 import { silentGapMs, AFTER_SPEECH_MS, type ScriptPayload, type ScriptLine } from '../main/first-run';
+import { reactToDrop, lookFor, emptyDragState } from './drag-react';
 
 // Window.clippy types live in src/preload/api.d.ts (single source of truth).
 
@@ -803,6 +804,16 @@ async function init(): Promise<void> {
   type DragSample = { t: number; dx: number; dy: number };
   const dragSamples: DragSample[] = [];
   let inertiaRAF: number | null = null;
+  // He notices being moved (drag-react.ts): looks where he is pulled, and
+  // reacts to the drop. Scripted, no AI.
+  const dragState = emptyDragState();
+  const dragTimes: number[] = [];
+  let dragScreen = '';
+  let lastLook = '';
+  let dragLookAt = 0;
+  let releaseSpeed = 0;
+  type ScreenPos = Screen & { availLeft: number; availTop: number };
+  const screenKey = (): string => { const sc = window.screen as ScreenPos; return `${sc.availLeft},${sc.availTop},${sc.availWidth}`; };
 
   function stopInertia(): void {
     if (inertiaRAF !== null) {
@@ -819,6 +830,9 @@ async function init(): Promise<void> {
     dragStartX = e.screenX;
     dragStartY = e.screenY;
     dragSamples.length = 0;
+    dragScreen = screenKey();
+    lastLook = '';
+    releaseSpeed = 0;
     canvas.style.cursor = 'grabbing';
   });
 
@@ -857,6 +871,15 @@ async function init(): Promise<void> {
       // velocity reactive to recent flick direction, not the whole drag.
       dragSamples.push({ t: performance.now(), dx, dy });
       if (dragSamples.length > 8) dragSamples.shift();
+      // Look the way he is being pulled (a few times a second, on a change).
+      const t = performance.now();
+      if (t - dragLookAt > 350 && !bubbleCtrl.isWorking()) {
+        const sx = dragSamples.reduce((a, p) => a + p.dx, 0);
+        const sy = dragSamples.reduce((a, p) => a + p.dy, 0);
+        const look = lookFor(sx, sy);
+        if (look && look !== lastLook) { clippyCtrl.playNamed(look); lastLook = look; }
+        dragLookAt = t;
+      }
       dragStartX = e.screenX;
       dragStartY = e.screenY;
     }
@@ -880,6 +903,7 @@ async function init(): Promise<void> {
         // Cap fling speed so a vigorous flick can't teleport Clippy.
         const MAX_V = 40;
         const mag = Math.hypot(vx, vy);
+        releaseSpeed = mag;
         if (mag > MAX_V) { vx = vx / mag * MAX_V; vy = vy / mag * MAX_V; }
         // Only animate inertia if the user actually flicked, not a slow lift.
         if (mag > 4) {
@@ -910,6 +934,23 @@ async function init(): Promise<void> {
       }
       dragSamples.length = 0;
       noteUserInteraction(); // dragging counts as engagement
+      // React once the fling has settled, so the edge and screen checks see where he landed.
+      const dropAt = Date.now();
+      dragTimes.push(dropAt);
+      while (dragTimes.length && dropAt - dragTimes[0] > 30_000) dragTimes.shift();
+      const speed = releaseSpeed;
+      const startScreen = dragScreen;
+      setTimeout(() => {
+        if (bubbleCtrl.isWorking()) return; // mid-task: don't interrupt it
+        const s = window.screen as ScreenPos;
+        const edge = 40;
+        const nearEdge = window.screenX - s.availLeft < edge || window.screenY - s.availTop < edge
+          || s.availLeft + s.availWidth - (window.screenX + window.outerWidth) < edge
+          || s.availTop + s.availHeight - (window.screenY + window.outerHeight) < edge;
+        const r = reactToDrop({ speed, dragsRecent: dragTimes.length, changedScreen: screenKey() !== startScreen, nearEdge }, dragState, Date.now());
+        clippyCtrl.playNamed(r.animation);
+        if (r.line && !bubbleCtrl.isOpen()) bubbleCtrl.speak(r.line, { ephemeral: true });
+      }, 650);
     }
     if (isDragging && !hasMoved) {
       // Single click on Clippy

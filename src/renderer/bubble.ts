@@ -703,12 +703,13 @@ export class BubbleController {
     this.bubbleText.textContent = text;
   }
 
-  speak(text: string, opts: { autoState?: BubbleState; tint?: BubbleTint; sticky?: boolean } = {}): void {
+  speak(text: string, opts: { autoState?: BubbleState; tint?: BubbleTint; sticky?: boolean; ephemeral?: boolean } = {}): void {
     this.fireDismiss();
     // The live text of this reply is already on screen: swap, don't type it out again.
     const wasLive = !!this.live;
     this.live = null;
-    this.chatHistory.push({ role: 'clippy', text, time: new Date() });
+    // A quick quip (drag-react.ts) is not part of the conversation.
+    if (!opts.ephemeral) this.chatHistory.push({ role: 'clippy', text, time: new Date() });
     this.showingHistory = false;
     // Pick a sane state if the caller didn't ask for one. Short tips →
     // compact (when the user has opted into it as the default); long
