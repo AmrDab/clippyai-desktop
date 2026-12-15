@@ -561,3 +561,26 @@ describe('bypassDecision — the Bypass permission level', () => {
     }
   });
 });
+
+// 2026-12 audit: commands assembled at run time and handed to another interpreter.
+describe('classifyShellCommand: code built at run time', () => {
+  it.each([
+    `powershell -c "Start-Process powershell -ArgumentList ('-c Remo'+'ve-Item $HOME\\Documents -Recurse')"`,
+    `osascript -e 'tell application "Terminal" to do script ("r" & "m -rf ~/Documents")'`,
+    `saps pwsh '-c','gci'`,
+    `Start-Process chrome -ArgumentList '--remote-debugging-port=9222'`,
+    `cmd /c start powershell -c whoami`,
+    `osascript -e 'tell application "System Events" to keystroke "x"'`,
+    `powershell -c "$a='Remove'; $b='-Item'; iex ($a+$b+' x')"`,
+  ])('asks: %s', (cmd) => {
+    expect(classifyShellCommand(cmd)).not.toBeNull();
+  });
+  it.each([
+    'Start-Process https://example.com',
+    `start chrome https://example.com`,
+    `echo "hello" && echo "world"`,
+    `osascript -e 'tell application "Claude" to activate'`,
+  ])('no prompt: %s', (cmd) => {
+    expect(classifyShellCommand(cmd)).toBeNull();
+  });
+});
