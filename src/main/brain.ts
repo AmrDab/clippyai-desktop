@@ -82,6 +82,7 @@ import { devVersionHeaders } from './dev-version';
 import { createLogger, serializeErr, setCurrentTaskId, redactArgs, resultForLog } from './logger';
 import { offerReply } from './offer-reply';
 import { randomUUID } from 'crypto';
+import { REQUEST_ID_HEADER, newRequestId, withRequestId } from './turn-request-id';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -469,6 +470,8 @@ type TurnSuccess = {
   power_pass?: string;
   /** v0.22 — on the free-cap reply: when the monthly tokens reset (ISO). */
   reset_date?: string;
+  /** Reports v2 — id this client sent in X-Clippy-Request-Id for the call. */
+  request_id?: string;
 };
 
 // v0.14.1 — last model identifier seen in a successful Turn.ok. Updated on
@@ -477,7 +480,7 @@ let lastSeenModel: string | null = null;
 export function getLastSeenModel(): string | null { return lastSeenModel; }
 
 
-type TurnError = { error: string; detail?: string; message?: string };
+type TurnError = { error: string; detail?: string; message?: string; request_id?: string };
 type TurnResponse = TurnSuccess | TurnError;
 
 function isError(r: TurnResponse): r is TurnError {
@@ -1707,7 +1710,7 @@ export class Brain {
           }
         }
         if (isError(resp)) {
-          log.info('Turn.error', { step: step + 1, error: resp.error, detail: resp.detail, elapsed_ms: turnMs });
+          log.info('Turn.error', { step: step + 1, error: resp.error, detail: resp.detail, elapsed_ms: turnMs, request_id: resp.request_id });
           telemetry.taskTurnError(resp.error);
           if (resp.error === 'limit_reached') telemetry.track('upsell_shown', { trigger: 'limit_reached', cta: 'power', pass_available: false });
           const msg = this.errorMessage(resp.error, resp.detail || resp.message);
@@ -1746,7 +1749,10 @@ export class Brain {
           elapsed_ms: turnMs,
           tokens_used: okResp.tokens_used,
           tokens_remaining: okResp.tokens_remaining,
+          plan: okResp.plan,
           provider: okResp.provider,
+          model: okResp.model,
+          request_id: okResp.request_id,
           finish_reason: okResp.finish_reason,
           has_text: !!spoken,
           text_preview: spoken ? spoken.substring(0, 100) : null,
@@ -3568,6 +3574,9 @@ ${typingLine}`;
       req.setHeader('Authorization', `Bearer ${licenseKey}`);
       req.setHeader('X-Client-Version', app.getVersion());
       for (const [k, v] of Object.entries(devVersionHeaders(app.isPackaged))) req.setHeader(k, v);
+      // Reports v2 — joins this call to the server's turn record and to the Turn.ok / Turn.error log line.
+      const requestId = newRequestId();
+      req.setHeader(REQUEST_ID_HEADER, requestId);
       // Stop / sleep / a new message abort this request the moment they
       // arrive (turnWaits.abortAll()), instead of waiting for the answer.
       let aborted = false;
@@ -3579,7 +3588,7 @@ ${typingLine}`;
         try { req.abort(); } catch { /* already closed */ }
         resolveTurn({ error: 'cancelled' });
       });
-      const resolve = (r: TurnResponse): void => { unregister(); resolveTurn(r); };
+      const resolve = (r: TurnResponse): void => { unregister(); resolveTurn(withRequestId(r, requestId)); };
 
       // v0.18.0 — timeout 60s → 40s. Floor chosen against logged
       // Turn.ok elapsed_ms telemetry — 25s killed legitimate slow
