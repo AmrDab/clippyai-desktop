@@ -1,7 +1,9 @@
+import { DEFAULT_VOICE_NAME, DEFAULT_SPEECH_RATE, DEFAULT_SPEECH_PITCH, DEFAULT_SPEECH_VOLUME } from '../main/voice-defaults';
+
 export class TTS {
   private synth: SpeechSynthesis;
   private enabled: boolean = true;
-  private rate: number = 1.1;
+  private rate: number = DEFAULT_SPEECH_RATE;
   private voice: SpeechSynthesisVoice | null = null;
   private preferredVoiceName: string = '';
 
@@ -56,6 +58,7 @@ export class TTS {
     }
 
     this.voice =
+      voices.find((v) => v.name.startsWith(DEFAULT_VOICE_NAME)) ??
       voices.find((v) => v.name.includes('David')) ??
       voices.find((v) => v.name.includes('Zira')) ??
       voices.find((v) => v.lang.startsWith('en')) ??
@@ -82,8 +85,8 @@ export class TTS {
   }
 
   // v0.16.0 — pitch + volume become user-configurable via Settings → Voice.
-  private pitch: number = 1.0;
-  private volume: number = 0.9;
+  private pitch: number = DEFAULT_SPEECH_PITCH;
+  private volume: number = DEFAULT_SPEECH_VOLUME;
 
   setPitch(pitch: number): void {
     this.pitch = Math.max(0.5, Math.min(2.0, pitch));

@@ -2,6 +2,7 @@
 export {};
 
 import { buildHistoryRow, undoneBadge } from './history-row';
+import { DEFAULT_VOICE_NAME } from '../main/voice-defaults';
 import {
   SUMMON_ACCELERATOR, VOICE_ACCELERATOR_DEFAULT, acceleratorKeycaps, acceleratorSpoken,
 } from '../main/hotkey-defs';
@@ -69,6 +70,14 @@ const ccStatusText = document.getElementById('cc-status-text')!;
 const btnTestConnection = document.getElementById('btn-test-connection')!;
 
 // Populate voices
+/** The voice Clippy speaks with: the saved one, else the default (Microsoft Mark) when installed. */
+let wantedVoice = '';
+function showWantedVoice(): void {
+  const names = [...voiceSelect.options].map((o) => o.value);
+  const pick = (wantedVoice && names.includes(wantedVoice) ? wantedVoice : '') || names.find((n) => n.startsWith(DEFAULT_VOICE_NAME));
+  if (pick) voiceSelect.value = pick;
+}
+
 function populateVoices(): void {
   const voices = window.speechSynthesis.getVoices();
   voiceSelect.innerHTML = '';
@@ -80,6 +89,7 @@ function populateVoices(): void {
     opt.textContent = `${voice.name} (${voice.lang})`;
     voiceSelect.appendChild(opt);
   }
+  showWantedVoice();
 }
 
 window.speechSynthesis.onvoiceschanged = populateVoices;
@@ -131,9 +141,8 @@ async function loadConfig(): Promise<void> {
   );
   if (energyRadio) energyRadio.checked = true;
 
-  if (config.ttsVoice) {
-    voiceSelect.value = config.ttsVoice as string;
-  }
+  wantedVoice = (config.ttsVoice as string) || '';
+  showWantedVoice();
 
   // TTS enabled toggle + speech rate
   const ttsEl = document.getElementById('setting-tts-enabled') as HTMLInputElement;
@@ -428,6 +437,7 @@ momentsToggle?.addEventListener('change', () => {
 });
 
 voiceSelect.addEventListener('change', () => {
+  wantedVoice = voiceSelect.value;
   window.clippy.updateSettings({ ttsVoice: voiceSelect.value });
 });
 

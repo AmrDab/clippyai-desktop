@@ -98,6 +98,7 @@ import { permissions, requestScreenRecording } from './mac-bridge-native';
 // v1 writing-assist (⌥G) — STATIC namespace import (bundle-anchor rule) so
 // Rollup can't tree-shake the focused-field writer out of the bundle.
 import * as macBridge from './mac-bridge-native';
+import { DEFAULT_SPEECH_RATE, DEFAULT_SPEECH_PITCH, DEFAULT_SPEECH_VOLUME } from './voice-defaults';
 
 // Fixed enum → fixed URL mapping for open-permission-pane.
 // SECURITY: only these three x-apple.systempreferences URLs are ever opened;
@@ -370,10 +371,10 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
       // VALUE never appears here — presence boolean only.
       ttsEngine: getTtsEngine(),
       openaiKeyPresent: isOpenAiKeyPresent(),
-      speechRate: licenseStore.get('speechRate', 1.1),
+      speechRate: licenseStore.get('speechRate', DEFAULT_SPEECH_RATE),
       // v0.16.0 — pitch + volume
-      speechPitch: licenseStore.get('speechPitch', 1.0),
-      speechVolume: licenseStore.get('speechVolume', 0.9),
+      speechPitch: licenseStore.get('speechPitch', DEFAULT_SPEECH_PITCH),
+      speechVolume: licenseStore.get('speechVolume', DEFAULT_SPEECH_VOLUME),
       // v0.17.0 — voice input (offline whisper.cpp)
       voiceEnabled: licenseStore.get('voiceEnabled', true),
       // Voice INPUT engine: 'apple' = on-device Speech via the Swift bridge
@@ -486,13 +487,13 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
       setSttEngine(String(settings.sttEngine) === 'openai' ? 'openai' : 'apple');
     }
     if (settings.speechRate !== undefined) {
-      const rate = Math.max(0.5, Math.min(2.0, Number(settings.speechRate) || 1.1));
+      const rate = Math.max(0.5, Math.min(2.0, Number(settings.speechRate) || DEFAULT_SPEECH_RATE));
       licenseStore.set('speechRate', rate);
       mainWindow.webContents.send('speech-rate', rate);
     }
     // v0.16.0 — pitch + volume customization
     if (settings.speechPitch !== undefined) {
-      const pitch = Math.max(0.5, Math.min(2.0, Number(settings.speechPitch) || 1.0));
+      const pitch = Math.max(0.5, Math.min(2.0, Number(settings.speechPitch) || DEFAULT_SPEECH_PITCH));
       licenseStore.set('speechPitch', pitch);
       mainWindow.webContents.send('speech-pitch', pitch);
     }

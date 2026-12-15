@@ -22,6 +22,7 @@ import { watchReachability, REACH_PROBE_TIMEOUT_MS } from './turn-reachability';
 import { executeTool, abortAllInFlightTools, verifyIMessageSent, assessRisk, readForegroundText, resolveKillTargets } from './tools';
 import { resetTaskTaint } from './security/task-taint';
 import { TOOL_META, isToolSupportedOnPlatform, shouldVerifyAfter } from './tool-meta';
+import { DEFAULT_SPEECH_RATE } from './voice-defaults';
 import { trimToBudget } from './history-budget';
 import { taskOutcomeFor, type TaskOutcome } from './task-outcome';
 import { isBareConsent } from './pass-request';
@@ -686,7 +687,7 @@ const settingsStore = new Store<BrainSettings>({
     bubbleDefaultState: 'standard',
     bubblePinned: false,
     ttsEnabled: true,
-    speechRate: 1.1,
+    speechRate: DEFAULT_SPEECH_RATE,
     imageHistoryKeep: 2,         // v0.18.1
     // v0.19.0 — contextual-suggestion rule engine defaults
     clippyEnergy: 'default',
