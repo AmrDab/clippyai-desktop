@@ -20,7 +20,7 @@ import * as dispatchMod from './dispatch';
 import * as approvalMod from './approval';
 import { getLicenseKey, getPlan } from './license';
 import { createLogger } from './logger';
-import { clip, taskFromTranscript, isStopRequest, approvalAnswer } from './live-core';
+import { clip, taskFromTranscript, isStopRequest, approvalAnswer, VOICE_APPROVABLE } from './live-core';
 
 const log = createLogger('Live');
 const API_BASE = 'https://api.clippyai.app';
@@ -40,7 +40,8 @@ let heard = '';
 let lastSpeechAt = 0;
 /** The delegation the running task answers; progress goes to it. */
 let taskDelegation: string | null = null;
-let pendingApproval: { id: string; summary: string } | null = null;
+/** A card raised by the running Live task that a spoken yes/no may answer (VOICE_APPROVABLE classes only). */
+let pendingApproval: { id: string; byVoice: boolean } | null = null;
 let reportedSeconds = 0;
 let idleTimer: NodeJS.Timeout | null = null;
 let lastStepAt = 0;
@@ -89,6 +90,8 @@ export function stopLive(reason = 'user'): void {
   active = false;
   log.info('Live.stop', { reason });
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+  pendingApproval = null;
+  taskDelegation = null;
   toPage('live-control', { action: 'stop' });
 }
 
@@ -127,12 +130,17 @@ async function onDelegation(id: string): Promise<void> {
   log.info('Live.delegation', { id, text: text.slice(0, 200) });
   if (!text) { commentary(id, "I didn't catch that."); return; }
 
-  // A spoken answer to the "Can I …?" card.
+  // A spoken answer to the card this task raised. `heard` was cleared when the
+  // card went up, so this is what the user said after seeing it.
   if (pendingApproval) {
     const answer = approvalAnswer(text);
-    if (answer) {
+    if (answer && pendingApproval.byVoice) {
       approvalMod.resolveApproval(pendingApproval.id, answer === 'yes');
       thinking(id, answer === 'yes' ? 'The user approved; the task continues.' : 'The user said no; that step is skipped.');
+      return;
+    }
+    if (answer) {
+      commentary(id, 'That step needs a click: tell the user to press Approve or Deny on the card on screen.');
       return;
     }
   }
@@ -173,8 +181,15 @@ function onBrainEmit(channel: string, payload?: unknown): void {
 
 function onApproval(e: approvalMod.ApprovalEvent): void {
   if (e.type === 'ask') {
-    pendingApproval = { id: e.id, summary: e.summary };
-    if (active && taskDelegation) commentary(taskDelegation, `Ask the user to approve this step, yes or no: ${e.summary}`);
+    // Only cards from the running Live task. The card's own text can quote the
+    // screen, so it is never sent to the voice model: the user reads it on screen.
+    if (!active || !taskDelegation) return;
+    const byVoice = VOICE_APPROVABLE.has(e.actionClass ?? '');
+    pendingApproval = { id: e.id, byVoice };
+    heard = '';
+    commentary(taskDelegation, byVoice
+      ? 'The next step needs the user\'s OK; it is shown on screen. Ask them to say yes or no.'
+      : 'The next step needs the user\'s OK on screen: ask them to press Approve or Deny on the card.');
   } else if (pendingApproval?.id === e.id) {
     pendingApproval = null;
   }

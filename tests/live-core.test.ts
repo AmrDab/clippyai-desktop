@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clip, taskFromTranscript, isStopRequest, approvalAnswer, LIVE_APPEND_MAX } from '../src/main/live-core';
+import { clip, taskFromTranscript, isStopRequest, approvalAnswer, LIVE_APPEND_MAX, VOICE_APPROVABLE } from '../src/main/live-core';
 
 describe('live-core', () => {
   it('drops a wake phrase and filler from the task', () => {
@@ -18,11 +18,23 @@ describe('live-core', () => {
     expect(isStopRequest('wait for the download then open it')).toBe(false);
   });
 
-  it('reads yes and no answers', () => {
-    expect(approvalAnswer('Yes, go ahead.')).toBe('yes');
+  it('takes only a whole short yes or no as an answer', () => {
+    expect(approvalAnswer('Yes.')).toBe('yes');
     expect(approvalAnswer('okay')).toBe('yes');
-    expect(approvalAnswer("No, don't send it")).toBe('no');
+    expect(approvalAnswer('Go ahead!')).toBe('yes');
+    expect(approvalAnswer("No, don't")).toBe('no');
+    expect(approvalAnswer('nope')).toBe('no');
+    expect(approvalAnswer('yes, and delete the other files too')).toBeNull();
+    expect(approvalAnswer('sure, send it to everyone')).toBeNull();
+    expect(approvalAnswer('yes?')).toBeNull();
     expect(approvalAnswer('what will it send?')).toBeNull();
+  });
+
+  it('a spoken yes never approves sending, deleting, code or system changes', () => {
+    for (const c of ['destructive_send', 'destructive_file', 'destructive_exec', 'destructive_web', 'system_control']) {
+      expect(VOICE_APPROVABLE.has(c)).toBe(false);
+    }
+    expect(VOICE_APPROVABLE.has('desktop_input')).toBe(true);
   });
 
   it('clips long text to one line under the limit', () => {

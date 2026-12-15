@@ -30,13 +30,23 @@ export function isStopRequest(text: string): boolean {
   return STOP_RE.test(text.trim());
 }
 
-const YES_RE = /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go ahead|do it|approve(?:d)?|confirm(?:ed)?|please do)\b/i;
-const NO_RE = /^(?:no|nope|nah|don'?t|do not|deny|denied|cancel|stop)\b/i;
+const YES_RE = /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go ahead|do it|approve|approved|yes please|yes go ahead)$/i;
+const NO_RE = /^(?:no|nope|nah|don'?t|do not|deny|no thanks|no don'?t)$/i;
 
-/** A spoken answer to "Can I …?" or null when it is something else. */
+/**
+ * A spoken answer to "Can I …?": the WHOLE utterance must be a short yes or no
+ * ("yes, but delete the other one" or a question is neither). Anything else → null.
+ */
 export function approvalAnswer(text: string): 'yes' | 'no' | null {
-  const t = text.trim();
+  if (text.includes('?')) return null;
+  const t = text.trim().replace(/[.!,]+/g, '').replace(/\s+/g, ' ').trim();
   if (NO_RE.test(t)) return 'no';
   if (YES_RE.test(t)) return 'yes';
   return null;
 }
+
+/**
+ * Action classes a spoken yes may approve. Sending, deleting, running code and
+ * system changes always need a click on the card.
+ */
+export const VOICE_APPROVABLE = new Set(['read_only', 'desktop_input', 'browser_navigate']);
