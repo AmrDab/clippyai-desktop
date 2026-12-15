@@ -445,7 +445,8 @@ function layer1() {
     const hasBuild = /export function buildBundle\b/.test(bundleSrc);
     const hasManifest = /manifest:\s*Record<string,\s*unknown>|manifest\s*\}/.test(bundleSrc);
     const hasTaskSlice = /extractLastTaskSlice\b/.test(bundleSrc);
-    const hasScrub = /scrubPII\(bundle\)/.test(bundleSrc);
+    // Reports v2: the scrubber is handed to assembleBundle, which scrubs every part before measuring.
+    const hasScrub = /assembleBundle\([\s\S]*?scrubPII\)/.test(bundleSrc);
     if (hasBuild && hasManifest && hasTaskSlice && hasScrub) {
       pass('v0.11.28: support-bundle exports buildBundle + manifest + task slice + PII scrub');
     } else {

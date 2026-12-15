@@ -599,6 +599,11 @@ export function getSettingsWindow(): BrowserWindow | null {
   return settingsWindow && !settingsWindow.isDestroyed() ? settingsWindow : null;
 }
 
+/** Logs / report window if it is open: the only page that may send a report. */
+export function getLogWindow(): BrowserWindow | null {
+  return logWindow && !logWindow.isDestroyed() ? logWindow : null;
+}
+
 /** Onboarding window if it is open (deep-link activation + tutorial signals). */
 export function getOnboardingWindow(): BrowserWindow | null {
   return onboardingWindow && !onboardingWindow.isDestroyed() ? onboardingWindow : null;

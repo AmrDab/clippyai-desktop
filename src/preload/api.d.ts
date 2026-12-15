@@ -368,7 +368,7 @@ interface Window {
     // ── Logs / support
     readLogFile: () => Promise<string>;
     clearLogFile: () => Promise<boolean>;
-    reportLogs: (content: string, description?: string) => Promise<{ ok: boolean; reportId?: string }>;
+    reportLogs: (input: { trying: string; happened: string; screenshot: boolean }) => Promise<boolean>;
 
     // ── Launch on startup
     getLaunchOnStartup: () => Promise<boolean>;
