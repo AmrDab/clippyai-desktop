@@ -38,6 +38,8 @@ export class LiveClient {
    */
   private turn = new TalkTurn(1000, 180_000);
   private relistenTimer: number | undefined;
+  /** The voice service heard words in this turn (not just a noise that opened the gate). */
+  private heardWords = false;
   /** The mic opened or closed: drives the mic button and tells main. */
   onListening: (listening: boolean) => void = () => {};
   private said = '';
@@ -97,6 +99,7 @@ export class LiveClient {
   listen(): void {
     if (!this.active || this.turn.listening) return;
     this.turn.begin(performance.now());
+    this.heardWords = false;
     this.setListening(true);
   }
 
@@ -127,6 +130,7 @@ export class LiveClient {
   private onMessage(data: string): void {
     let ev: { type?: string };
     try { ev = JSON.parse(data); } catch { return; }
+    if (ev.type === 'session.input_transcript.delta') this.heardWords = true;
     if (ev.type === 'session.output_transcript.delta') {
       if (!this.spoke) { this.spoke = true; window.clippy.log?.('INFO', 'Live', 'voice.first_words'); }
       window.clearTimeout(this.relistenTimer);
@@ -170,7 +174,13 @@ export class LiveClient {
       const was = this.turn.listening;
       const pass = this.turn.update(gate.update(Math.sqrt(sum / buf.length), now), now);
       gain.gain.setTargetAtTime(pass ? 1 : 0, ctx.currentTime, 0.015);
-      if (was && !this.turn.listening) { this.setListening(false); this.relistenSoon(3000); }
+      if (was && !this.turn.listening) {
+        this.setListening(false);
+        // Words: wait for Clippy's reply (he talks, then the mic reopens). Only a
+        // noise: listen again right away, after a beat for late transcript words.
+        window.clearTimeout(this.relistenTimer);
+        this.relistenTimer = window.setTimeout(() => this.relistenSoon(this.heardWords ? 2400 : 0), 600);
+      }
     }, 50);
     return out.stream.getAudioTracks()[0];
   }
