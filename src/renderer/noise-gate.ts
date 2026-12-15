@@ -47,13 +47,14 @@ export class TalkTurn {
   private startedAt = 0;
   private heard = false;
   private lastVoiceAt = 0;
+  private firstVoiceAt = 0;
 
   constructor(
     /** Silence after speech that ends the request. */
     private readonly endSilenceMs = 1000,
     /** Close if nothing is said this long after opening. */
     private readonly noSpeechMs = 8000,
-    /** Longest single request. */
+    /** Longest single request, counted from the first word. */
     private readonly maxMs = 30_000,
   ) {}
 
@@ -68,11 +69,15 @@ export class TalkTurn {
   /** Feed the gate's decision; returns whether audio passes. Sets listening=false when the request is over. */
   update(voice: boolean, now: number): boolean {
     if (!this.listening) return false;
-    if (voice) { this.heard = true; this.lastVoiceAt = now; }
+    if (voice) {
+      if (!this.heard) this.firstVoiceAt = now;
+      this.heard = true;
+      this.lastVoiceAt = now;
+    }
     const done = this.heard
       ? now - this.lastVoiceAt > this.endSilenceMs
       : now - this.startedAt > this.noSpeechMs;
-    if (done || now - this.startedAt > this.maxMs) { this.listening = false; return false; }
+    if (done || (this.heard && now - this.firstVoiceAt > this.maxMs)) { this.listening = false; return false; }
     return voice;
   }
 }

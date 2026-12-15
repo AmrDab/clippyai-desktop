@@ -40,6 +40,7 @@ export class LiveClient {
   private relistenTimer: number | undefined;
   /** The voice service heard words in this turn (not just a noise that opened the gate). */
   private heardWords = false;
+  private seenTypes = new Set<string>();
   /** The mic opened or closed: drives the mic button and tells main. */
   onListening: (listening: boolean) => void = () => {};
   private said = '';
@@ -48,6 +49,7 @@ export class LiveClient {
     if (this.active) return;
     this.active = true;
     this.spoke = false;
+    this.seenTypes.clear();
     try {
       // No automatic gain: it turns a quiet room's hiss up between words.
       this.mic = await navigator.mediaDevices.getUserMedia({
@@ -130,6 +132,12 @@ export class LiveClient {
   private onMessage(data: string): void {
     let ev: { type?: string };
     try { ev = JSON.parse(data); } catch { return; }
+    if (ev.type && !this.seenTypes.has(ev.type)) {
+      // Each event type once per session, name only: shows what the voice service
+      // sends that Clippy doesn't act on (e.g. a request it never delegated).
+      this.seenTypes.add(ev.type);
+      window.clippy.log?.('INFO', 'Live', 'event.type', { type: ev.type });
+    }
     if (ev.type === 'session.input_transcript.delta') this.heardWords = true;
     if (ev.type === 'session.output_transcript.delta') {
       if (!this.spoke) { this.spoke = true; window.clippy.log?.('INFO', 'Live', 'voice.first_words'); }

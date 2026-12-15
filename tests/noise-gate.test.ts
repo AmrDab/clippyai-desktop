@@ -50,4 +50,12 @@ describe('TalkTurn', () => {
     t.update(false, 8100);
     expect(t.listening).toBe(false);
   });
+
+  it('waiting in silence never hits the request length limit', () => {
+    const t = new TalkTurn(1000, 180_000, 30_000);
+    t.begin(0);
+    t.update(false, 60_000);
+    expect(t.listening).toBe(true);
+    expect(t.update(true, 61_000)).toBe(true);
+  });
 });
