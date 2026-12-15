@@ -174,7 +174,7 @@ async function init(): Promise<void> {
   });
   live.onListening = (on) => {
     bubbleCtrl.setLiveListening(on);
-    if (on) { bubbleCtrl.speak('Listening… 🎙️', { ephemeral: true }); clippyCtrl.playNamed('GetAttention'); }
+    // No bubble text here: it would replace an Approve card that is up.
   };
   // Power: the mic button talks to Live mode (main decides; false = use the recorder).
   bubbleCtrl.micIntercept = async () => (await window.clippy.liveMic?.()) === true;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clip, taskFromTranscript, isStopRequest, approvalAnswer, LIVE_APPEND_MAX, VOICE_APPROVABLE } from '../src/main/live-core';
+import { clip, taskFromTranscript, isStopRequest, approvalAnswer, isAllDone, LIVE_APPEND_MAX, VOICE_APPROVABLE } from '../src/main/live-core';
 
 describe('live-core', () => {
   it('drops a wake phrase and filler from the task', () => {
@@ -43,5 +43,14 @@ describe('live-core', () => {
     expect(c.length).toBeLessThanOrEqual(LIVE_APPEND_MAX);
     expect(c.endsWith('…')).toBe(true);
     expect(clip('a\n\nb')).toBe('a b');
+  });
+
+  it('hears the end of the conversation', () => {
+    expect(isAllDone('All done.')).toBe(true);
+    expect(isAllDone("okay thanks, that's all")).toBe(true);
+    expect(isAllDone('Hey Clippy, bye!')).toBe(true);
+    expect(isAllDone("I'm done for now")).toBe(true);
+    expect(isAllDone('tell me when the download is done')).toBe(false);
+    expect(isAllDone('done with the email, now open Spotify')).toBe(false);
   });
 });

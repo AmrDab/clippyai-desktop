@@ -31,8 +31,13 @@ export class LiveClient {
   private ctx: AudioContext | null = null;
   private gate: NoiseGate | null = null;
   private gateTimer: number | undefined;
-  /** The mic is open only for one request at a time (TalkTurn). */
-  private turn = new TalkTurn();
+  /**
+   * The mic is open for one request at a time (TalkTurn) and reopens by itself
+   * once Clippy has finished talking (never while he talks, so he doesn't hear
+   * himself), until the user ends Live mode.
+   */
+  private turn = new TalkTurn(1000, 180_000);
+  private relistenTimer: number | undefined;
   /** The mic opened or closed: drives the mic button and tells main. */
   onListening: (listening: boolean) => void = () => {};
   private said = '';
@@ -95,6 +100,12 @@ export class LiveClient {
     this.setListening(true);
   }
 
+  /** Reopen the mic after `ms` unless Clippy starts talking (then: when he stops). */
+  private relistenSoon(ms: number): void {
+    window.clearTimeout(this.relistenTimer);
+    this.relistenTimer = window.setTimeout(() => this.listen(), ms);
+  }
+
   /** Close the mic now (the voice key pressed again). */
   unlisten(): void {
     if (!this.turn.listening) return;
@@ -118,6 +129,7 @@ export class LiveClient {
     try { ev = JSON.parse(data); } catch { return; }
     if (ev.type === 'session.output_transcript.delta') {
       if (!this.spoke) { this.spoke = true; window.clippy.log?.('INFO', 'Live', 'voice.first_words'); }
+      window.clearTimeout(this.relistenTimer);
       this.said += (ev as { delta?: string }).delta ?? '';
       this.onSpeaking(true);
       window.clearTimeout(this.speakingTimer);
@@ -125,6 +137,7 @@ export class LiveClient {
         this.onSpeaking(false);
         window.clippy.liveEvent?.({ type: 'voice.said', text: this.said.slice(0, 300) });
         this.said = '';
+        if (this.active && !this.turn.listening) this.relistenSoon(300);
       }, 900);
       return;
     }
@@ -157,7 +170,7 @@ export class LiveClient {
       const was = this.turn.listening;
       const pass = this.turn.update(gate.update(Math.sqrt(sum / buf.length), now), now);
       gain.gain.setTargetAtTime(pass ? 1 : 0, ctx.currentTime, 0.015);
-      if (was && !this.turn.listening) this.setListening(false);
+      if (was && !this.turn.listening) { this.setListening(false); this.relistenSoon(3000); }
     }, 50);
     return out.stream.getAudioTracks()[0];
   }
@@ -189,6 +202,7 @@ export class LiveClient {
 
   private teardown(): void {
     this.active = false;
+    window.clearTimeout(this.relistenTimer);
     if (this.turn.listening) { this.turn.end(); this.onListening(false); }
     this.onSpeaking(false);
     window.clearInterval(this.gateTimer);

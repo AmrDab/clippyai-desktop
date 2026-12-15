@@ -50,3 +50,10 @@ export function approvalAnswer(text: string): 'yes' | 'no' | null {
  * system changes always need a click on the card.
  */
 export const VOICE_APPROVABLE = new Set(['read_only', 'desktop_input', 'browser_navigate']);
+
+const DONE_RE = /^(?:(?:ok(?:ay)?|thanks?|thank you|cool|great)[,.!]?\s+)*(?:all done|i'?m done|we'?re done|that'?s all|that'?s it|done|bye|goodbye|bye bye|see you|stop listening)(?:\s+(?:for now|clippy|thanks|thank you))*[.!]?$/i;
+
+/** The user is ending the conversation ("all done", "that's all", "bye"). */
+export function isAllDone(text: string): boolean {
+  return DONE_RE.test(taskFromTranscript(text).trim());
+}

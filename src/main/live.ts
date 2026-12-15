@@ -20,7 +20,7 @@ import * as dispatchMod from './dispatch';
 import * as approvalMod from './approval';
 import { getLicenseKey, getPlan } from './license';
 import { createLogger } from './logger';
-import { clip, taskFromTranscript, isStopRequest, approvalAnswer, VOICE_APPROVABLE } from './live-core';
+import { clip, taskFromTranscript, isStopRequest, approvalAnswer, isAllDone, VOICE_APPROVABLE } from './live-core';
 
 const log = createLogger('Live');
 const API_BASE = 'https://api.clippyai.app';
@@ -84,7 +84,7 @@ export function startLive(): void {
   lastSpeechAt = Date.now();
   log.info('Live.start');
   toPage('live-control', { action: 'start' });
-  say("Live mode is on. Talk to me: I'll stop listening when you stop. Press the voice key or the mic for the next request.", 'GetAttention');
+  say("Live mode is on. Just talk, and I'll keep listening until you say \"all done\" or press the mic again.", 'GetAttention');
   armIdle();
 }
 
@@ -107,14 +107,22 @@ export function toggleLive(): void {
 let listening = false;
 
 /**
- * The voice key or the mic button on Power: start Live mode, or open the mic for
- * the next request, or close it early. Live mode itself ends from the tray or
- * after 3 quiet minutes.
+ * The voice key or the mic button on Power: starts Live mode, and pressed again
+ * ends it. In between Clippy keeps listening (owner: until "all done" or the mic).
  */
 export function liveVoiceKey(): void {
   if (!active) { startLive(); return; }
-  lastSpeechAt = Date.now();
-  toPage('live-control', { action: listening ? 'unlisten' : 'listen' });
+  stopLive('user');
+  say('Okay, Live mode is off. Press the mic when you need me.', 'Wave');
+}
+
+/** The user said "all done" (or "that's all", "bye"): end Live mode. */
+function endIfDone(text: string): boolean {
+  if (!active || !isAllDone(text)) return false;
+  heard = '';
+  stopLive('all_done');
+  say('All done! Press the mic when you need me again.', 'Wave');
+  return true;
 }
 
 function armIdle(): void {
@@ -147,6 +155,7 @@ async function onDelegation(id: string): Promise<void> {
   heard = '';
   log.info('Live.delegation', { id, ...words(text) });
   if (!text) { commentary(id, "I didn't catch that."); return; }
+  if (endIfDone(text)) return;
 
   // A spoken answer to the card this task raised. `heard` was cleared when the
   // card went up, so this is what the user said after seeing it.
@@ -285,11 +294,17 @@ export function initLive(brainRef: Brain, mainWindow: BrowserWindow): void {
       case 'mic.state':
         listening = ev.listening === true;
         log.info('Live.mic', { listening });
+        // "All done" may get no delegation from the voice: check what was heard once the turn ends.
+        if (!listening) setTimeout(() => { endIfDone(heard); }, 400);
         break;
       case 'voice.said':
         log.info('Live.said', words(ev.text ?? ''));
-        // Also in the bubble: the speakers may be muted.
-        if (ev.text?.trim()) toPage('clippy-speak', { text: ev.text.trim(), animate: 'Explain' });
+        // Also in the bubble (the speakers may be muted), but never over an Approve card:
+        // a new bubble message settles a pending card as "deny".
+        if (ev.text?.trim()) {
+          const text = ev.text.trim();
+          approvalMod.afterApprovals(() => toPage('clippy-speak', { text, animate: 'Explain' }));
+        }
         break;
       case 'session.delegation.created':
         if (ev.delegation?.id) void onDelegation(ev.delegation.id);
