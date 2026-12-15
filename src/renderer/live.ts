@@ -5,7 +5,7 @@
  */
 
 /** Events main acts on; the rest stay in the page. */
-import { NoiseGate } from './noise-gate';
+import { NoiseGate, TalkTurn } from './noise-gate';
 
 const FORWARD = new Set([
   'session.started',
@@ -31,6 +31,10 @@ export class LiveClient {
   private ctx: AudioContext | null = null;
   private gate: NoiseGate | null = null;
   private gateTimer: number | undefined;
+  /** The mic is open only for one request at a time (TalkTurn). */
+  private turn = new TalkTurn();
+  /** The mic opened or closed: drives the mic button and tells main. */
+  onListening: (listening: boolean) => void = () => {};
   private said = '';
 
   async start(): Promise<void> {
@@ -68,6 +72,7 @@ export class LiveClient {
       if (!answer?.sdp || !this.active) { this.teardown(); return; }
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       this.logMic();
+      this.listen();
     } catch (err) {
       window.clippy.log?.('WARN', 'Live', 'start failed', { err: String(err) });
       window.clippy.liveEvent?.({ type: 'connection.failed' });
@@ -81,6 +86,27 @@ export class LiveClient {
     this.active = false;
     try { this.dc?.send(JSON.stringify({ type: 'session.close' })); } catch { /* channel gone */ }
     window.setTimeout(() => this.teardown(), 1500);
+  }
+
+  /** Open the mic for one request; it closes by itself when the user stops talking. */
+  listen(): void {
+    if (!this.active || this.turn.listening) return;
+    this.turn.begin(performance.now());
+    this.setListening(true);
+  }
+
+  /** Close the mic now (the voice key pressed again). */
+  unlisten(): void {
+    if (!this.turn.listening) return;
+    this.turn.end();
+    this.setListening(false);
+  }
+
+  get listening(): boolean { return this.turn.listening; }
+
+  private setListening(on: boolean): void {
+    this.onListening(on);
+    window.clippy.liveEvent?.({ type: 'mic.state', listening: on });
   }
 
   send(ev: Record<string, unknown>): void {
@@ -127,8 +153,11 @@ export class LiveClient {
       analyser.getFloatTimeDomainData(buf);
       let sum = 0;
       for (const v of buf) sum += v * v;
-      const open = gate.update(Math.sqrt(sum / buf.length), performance.now());
-      gain.gain.setTargetAtTime(open ? 1 : 0, ctx.currentTime, 0.015);
+      const now = performance.now();
+      const was = this.turn.listening;
+      const pass = this.turn.update(gate.update(Math.sqrt(sum / buf.length), now), now);
+      gain.gain.setTargetAtTime(pass ? 1 : 0, ctx.currentTime, 0.015);
+      if (was && !this.turn.listening) this.setListening(false);
     }, 50);
     return out.stream.getAudioTracks()[0];
   }
@@ -160,6 +189,7 @@ export class LiveClient {
 
   private teardown(): void {
     this.active = false;
+    if (this.turn.listening) { this.turn.end(); this.onListening(false); }
     this.onSpeaking(false);
     window.clearInterval(this.gateTimer);
     void this.ctx?.close().catch(() => {});

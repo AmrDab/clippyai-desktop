@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { NoiseGate } from '../src/renderer/noise-gate';
+import { NoiseGate, TalkTurn } from '../src/renderer/noise-gate';
 
 /** Feed `ms` of a constant level in 50 ms readings; returns the last decision. */
 function feed(g: NoiseGate, level: number, ms: number, t: { now: number }): boolean {
@@ -24,5 +24,30 @@ describe('NoiseGate', () => {
     const t = { now: 0 };
     expect(feed(g, 0.002, 2000, t)).toBe(false);
     expect(feed(g, 0.05, 200, t)).toBe(true);
+  });
+});
+
+
+
+describe('TalkTurn', () => {
+  it('passes the request, then closes by itself after a second of silence', () => {
+    const t = new TalkTurn(1000, 8000);
+    t.begin(0);
+    expect(t.update(true, 100)).toBe(true);
+    expect(t.update(false, 900)).toBe(false);   // a short pause between words
+    expect(t.listening).toBe(true);
+    expect(t.update(true, 1200)).toBe(true);    // keeps talking
+    expect(t.update(false, 2300)).toBe(false);
+    expect(t.listening).toBe(false);            // done: the mic is shut
+    expect(t.update(true, 2400)).toBe(false);   // a TV after that never gets in
+  });
+
+  it('closes when nothing is said', () => {
+    const t = new TalkTurn(1000, 8000);
+    t.begin(0);
+    t.update(false, 5000);
+    expect(t.listening).toBe(true);
+    t.update(false, 8100);
+    expect(t.listening).toBe(false);
   });
 });

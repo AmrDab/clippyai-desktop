@@ -84,7 +84,7 @@ export function startLive(): void {
   lastSpeechAt = Date.now();
   log.info('Live.start');
   toPage('live-control', { action: 'start' });
-  say("Live mode is on: just talk, I'll hear when you're done. Press the voice key again to stop.", 'GetAttention');
+  say("Live mode is on. Talk to me: I'll stop listening when you stop. Press the voice key or the mic for the next request.", 'GetAttention');
   armIdle();
 }
 
@@ -95,11 +95,26 @@ export function stopLive(reason = 'user'): void {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   pendingApproval = null;
   taskDelegation = null;
+  listening = false;
   toPage('live-control', { action: 'stop' });
 }
 
 export function toggleLive(): void {
   if (active) stopLive(); else startLive();
+}
+
+/** The mic is open for a request (the page reports it). */
+let listening = false;
+
+/**
+ * The voice key or the mic button on Power: start Live mode, or open the mic for
+ * the next request, or close it early. Live mode itself ends from the tray or
+ * after 3 quiet minutes.
+ */
+export function liveVoiceKey(): void {
+  if (!active) { startLive(); return; }
+  lastSpeechAt = Date.now();
+  toPage('live-control', { action: listening ? 'unlisten' : 'listen' });
 }
 
 function armIdle(): void {
@@ -204,7 +219,7 @@ function words(text: string): Record<string, unknown> {
   return app.isPackaged ? { chars: text.length } : { text: text.slice(-300) };
 }
 
-type LiveEvent = { text?: string; type?: string; delta?: string; delegation?: { id?: string }; usage?: { seconds?: number }; session?: { id?: string }; reason?: string; error?: unknown };
+type LiveEvent = { text?: string; listening?: boolean; type?: string; delta?: string; delegation?: { id?: string }; usage?: { seconds?: number }; session?: { id?: string }; reason?: string; error?: unknown };
 
 export function initLive(brainRef: Brain, mainWindow: BrowserWindow): void {
   if (brain) return;
@@ -217,6 +232,12 @@ export function initLive(brainRef: Brain, mainWindow: BrowserWindow): void {
   if (!app.isPackaged && process.env.CLIPPY_LIVE_AUTOSTART === '1') {
     mainWindow.webContents.once('did-finish-load', () => setTimeout(startLive, 4000));
   }
+
+  ipcMain.handle('live-mic', (event) => {
+    if (event.sender !== mainWindow.webContents || !canUseLive()) return false;
+    liveVoiceKey();
+    return true;
+  });
 
   ipcMain.handle('live-offer', async (event, sdp: unknown) => {
     if (event.sender !== mainWindow.webContents || !active || typeof sdp !== 'string') return { error: 'not_active' };
@@ -260,6 +281,10 @@ export function initLive(brainRef: Brain, mainWindow: BrowserWindow): void {
         heard += ev.delta ?? '';
         if (/[.?!]\s*$/.test(heard)) log.info('Live.heard', words(heard));
         lastSpeechAt = Date.now();
+        break;
+      case 'mic.state':
+        listening = ev.listening === true;
+        log.info('Live.mic', { listening });
         break;
       case 'voice.said':
         log.info('Live.said', words(ev.text ?? ''));

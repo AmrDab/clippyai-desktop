@@ -77,6 +77,10 @@ export class BubbleController {
   /** v0.21 — position in sent-message recall (↑/↓); null = not recalling. */
   private recallIdx: number | null = null;
   private micBtn: HTMLButtonElement | null;
+  /** Live mode (Power) takes the mic button; returns true when it handled the click. */
+  micIntercept: (() => Promise<boolean>) | null = null;
+  /** Live mode's mic is open: same look as recording. */
+  setLiveListening(on: boolean): void { this.micBtn?.classList.toggle('recording', on); }
   private micLevel: HTMLElement | null;
   private expandHandle: HTMLButtonElement | null;
   private header: HTMLElement;
@@ -162,8 +166,9 @@ export class BubbleController {
 
     // ── Mic button (unchanged from v0.17.2) ────────────────────────
     if (this.micBtn) {
-      this.micBtn.addEventListener('click', (e) => {
+      this.micBtn.addEventListener('click', async (e) => {
         e.preventDefault(); e.stopPropagation();
+        if (!this.isRecording() && this.micIntercept && await this.micIntercept()) return;
         if (this.isRecording()) {
           void this.stopVoice();
         } else if (this.recorder?.getState() === 'encoding') {

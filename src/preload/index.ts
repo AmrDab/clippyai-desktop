@@ -62,7 +62,8 @@ contextBridge.exposeInMainWorld('clippy', {
   // Live mode (main/live.ts): the page holds the WebRTC link to the voice model.
   liveOffer: (sdp: string) => ipcRenderer.invoke('live-offer', sdp),
   liveEvent: (ev: unknown) => ipcRenderer.send('live-event', ev),
-  onLiveControl: (cb: (p: { action: 'start' | 'stop' }) => void) => {
+  liveMic: () => ipcRenderer.invoke('live-mic'),
+  onLiveControl: (cb: (p: { action: 'start' | 'stop' | 'listen' | 'unlisten' }) => void) => {
     ipcRenderer.on('live-control', (_e, p) => cb(p));
   },
   onLiveCommand: (cb: (ev: Record<string, unknown>) => void) => {

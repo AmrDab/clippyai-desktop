@@ -92,7 +92,10 @@ async function init(): Promise<void> {
   const live = new LiveClient();
   live.onSpeaking = (speaking) => { if (speaking) clippyCtrl.playNamed('Explain'); };
   window.clippy.onLiveControl?.((p) => {
-    if (p.action === 'start') { tts.stop(); void live.start(); } else live.stop();
+    if (p.action === 'start') { tts.stop(); void live.start(); }
+    else if (p.action === 'listen') { tts.stop(); live.listen(); }
+    else if (p.action === 'unlisten') live.unlisten();
+    else live.stop();
   });
   window.clippy.onLiveCommand?.((ev) => live.send(ev));
   const speakAloud = (text: string): void => { if (!live.active) tts.speak(text); };
@@ -169,6 +172,12 @@ async function init(): Promise<void> {
       clippyCtrl.alert();
     }
   });
+  live.onListening = (on) => {
+    bubbleCtrl.setLiveListening(on);
+    if (on) { bubbleCtrl.speak('Listening… 🎙️', { ephemeral: true }); clippyCtrl.playNamed('GetAttention'); }
+  };
+  // Power: the mic button talks to Live mode (main decides; false = use the recorder).
+  bubbleCtrl.micIntercept = async () => (await window.clippy.liveMic?.()) === true;
 
   // v0.21 — seed the chat panel with the persisted conversation (main's
   // conversation-history.json) so "Keeps history" survives a restart.

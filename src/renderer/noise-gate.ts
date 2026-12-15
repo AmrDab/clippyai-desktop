@@ -36,3 +36,43 @@ export class NoiseGate {
     return this.open;
   }
 }
+
+/**
+ * One spoken request in Live mode: the mic opens when the user asks (voice key
+ * or mic button) and closes by itself once they stop talking, so other voices
+ * in the room (a TV, a video) can't reach Clippy between requests.
+ */
+export class TalkTurn {
+  listening = false;
+  private startedAt = 0;
+  private heard = false;
+  private lastVoiceAt = 0;
+
+  constructor(
+    /** Silence after speech that ends the request. */
+    private readonly endSilenceMs = 1000,
+    /** Close if nothing is said this long after opening. */
+    private readonly noSpeechMs = 8000,
+    /** Longest single request. */
+    private readonly maxMs = 30_000,
+  ) {}
+
+  begin(now: number): void {
+    this.listening = true;
+    this.startedAt = now;
+    this.heard = false;
+  }
+
+  end(): void { this.listening = false; }
+
+  /** Feed the gate's decision; returns whether audio passes. Sets listening=false when the request is over. */
+  update(voice: boolean, now: number): boolean {
+    if (!this.listening) return false;
+    if (voice) { this.heard = true; this.lastVoiceAt = now; }
+    const done = this.heard
+      ? now - this.lastVoiceAt > this.endSilenceMs
+      : now - this.startedAt > this.noSpeechMs;
+    if (done || now - this.startedAt > this.maxMs) { this.listening = false; return false; }
+    return voice;
+  }
+}

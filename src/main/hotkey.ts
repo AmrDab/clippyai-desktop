@@ -4,7 +4,7 @@ import { createLogger } from './logger';
 import { triggerWritingAssist } from './writing-assist';
 import { getOnboardingWindow } from './window';
 import { SUMMON_ACCELERATOR, VOICE_ACCELERATOR_DEFAULT, WRITING_ASSIST_ACCELERATOR, summonTransition } from './hotkey-defs';
-import { canUseLive, toggleLive } from './live';
+import { canUseLive, liveVoiceKey } from './live';
 
 const log = createLogger('Hotkey');
 
@@ -68,7 +68,7 @@ export function registerHotkey(win: BrowserWindow, brain: Brain): void {
       return;
     }
     // Power: the voice key is Live mode (hands-free, it hears when you stop talking).
-    if (canUseLive()) { toggleLive(); return; }
+    if (canUseLive()) { liveVoiceKey(); return; }
     voiceRecording = !voiceRecording;
     log.info('Voice.hotkey', { state: voiceRecording ? 'start' : 'stop' });
     if (!win.isDestroyed()) {
