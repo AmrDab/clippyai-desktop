@@ -2,7 +2,12 @@ import { ipcMain, BrowserWindow, Menu, app, shell, dialog } from 'electron';
 import { Brain, brainSettingsStore } from './brain';
 import { executeTool } from './tools';
 import { checkForUpdates, downloadUpdate, installUpdate, initUpdater, startPeriodicUpdateChecks, openManualUpdatePage, snoozeUpdate, installOnUserQuit } from './updater';
-import { createLogger, serializeErr, ingestRendererLog, readCurrentLog } from './logger';
+import { createLogger, serializeErr, ingestRendererLog, readCurrentLog, scrubPII } from './logger';
+import { buildBundle } from './support-bundle';
+import { buildSummary, scrubDeep } from './report-summary';
+import { buildUserPayload, validateUserInput, type UserReportInput } from './report-payload';
+import { collectAppState, postReport, captureScreenshot } from './report-send';
+import { initAutoReports } from './auto-report';
 import * as telemetry from './telemetry';
 import * as accountMod from './account';
 import { setBubbleBusy } from './ui-busy';
@@ -389,6 +394,7 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
       windowFollowEnabled: brainSettingsStore.get('windowFollowEnabled'),
       inputAwarenessEnabled: brainSettingsStore.get('inputAwarenessEnabled') === true,
       typeToSummonEnabled: brainSettingsStore.get('typeToSummonEnabled') !== false,
+      autoReportsEnabled: brainSettingsStore.get('autoReportsEnabled') !== false,
       // v0.20.0 (Beta) — ⌥G writing-assistant toggle
       writingAssistEnabled: brainSettingsStore.get('writingAssistEnabled'),
       telemetryEnabled: telemetry.isTelemetryEnabled(),
@@ -549,6 +555,9 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
     // "hey clippy" wake phrase (macOS only, default on).
     if (settings.typeToSummonEnabled !== undefined) {
       brain.setTypeToSummon(Boolean(settings.typeToSummonEnabled));
+    }
+    if (settings.autoReportsEnabled !== undefined) {
+      brainSettingsStore.set('autoReportsEnabled', Boolean(settings.autoReportsEnabled));
     }
     if (settings.windowFollowEnabled !== undefined) {
       const enabled = Boolean(settings.windowFollowEnabled);
@@ -1144,37 +1153,52 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
     }
   });
 
-  // Report logs to backend (with optional user description).
-  // v0.11.28 — assembled by support-bundle.ts. Sections: system info,
-  // last task slice (isolated by task_id), boot.log, full clippy.log,
-  // crash dump filenames. PII-scrubbed across the whole bundle. Manifest
-  // is appended to the description so the engineer reading the KV entry
-  // sees app_version + last_task_id + chars without parsing the body.
-  ipcMain.handle('report-logs', async (_event, content: string, description?: string) => {
+  // Report to the backend (Reports v2). The report window sends what the user
+  // typed and whether to attach a screenshot; the log is read here, not passed
+  // in. Sections and trimming: support-bundle.ts / bundle-trim.ts; the summary:
+  // report-summary.ts. The payload is built in report-payload.ts. "Sent" means
+  // a 2xx from the server.
+  const reportState = () => collectAppState({
+    mainWindow,
+    mode: () => brain.getMode(),
+    settings: () => ({
+      proactive: brainSettingsStore.get('proactiveEnabled') !== false,
+      follow_cursor: followMeMod.isActive(),
+      voice: licenseStore.get('ttsEnabled', true) ? 'on' : 'off',
+      permission_mode: permissionPolicyMod.getPolicy().mode,
+      launch_at_login: app.getLoginItemSettings().openAtLogin,
+      auto_reports: brainSettingsStore.get('autoReportsEnabled') !== false,
+    }),
+  });
+  initAutoReports({
+    enabled: () => brainSettingsStore.get('autoReportsEnabled') !== false,
+    getSent: () => brainSettingsStore.get('autoReportSentAt') ?? [],
+    setSent: (sent) => brainSettingsStore.set('autoReportSentAt', sent),
+    licenseKey: () => getLicenseKey(),
+    state: reportState,
+  });
+
+  ipcMain.handle('report-logs', async (event, input: Partial<UserReportInput> & { screenshot?: boolean }) => {
     try {
-      const { net } = await import('electron');
-      const { buildBundle } = await import('./support-bundle');
-      const licenseKey = getLicenseKey();
+      const trying = typeof input?.trying === 'string' ? input.trying : '';
+      const happened = typeof input?.happened === 'string' ? input.happened : '';
+      if (validateUserInput({ trying, happened })) return false;
 
-      const { logs, manifest } = buildBundle(content);
-      const fullDescription = `${description || ''}\n\n[manifest] ${JSON.stringify(manifest)}`.substring(0, 4000);
+      // Only when ticked: the picture is taken with the report window hidden.
+      const screenshot = input?.screenshot === true
+        ? await captureScreenshot(BrowserWindow.fromWebContents(event.sender))
+        : null;
 
-      // v0.22 — wait for the server's answer (was fire-and-forget, so the
-      // Logs window said "Report sent!" even when the upload was rejected).
-      const status = await new Promise<number>((resolve, reject) => {
-        const req = net.request({ url: 'https://api.clippyai.app/report', method: 'POST' });
-        req.setHeader('Content-Type', 'application/json');
-        req.on('response', (res) => { res.on('data', () => { /* drain */ }); resolve(res.statusCode); });
-        req.on('error', reject);
-        req.write(JSON.stringify({
-          key: licenseKey,
-          logs,
-          description: fullDescription,
-          version: app.getVersion(),
-        }));
-        req.end();
-      });
-      log.info('Report.upload', { manifest, status });
+      const content = readCurrentLog();
+      if (!content) return false;
+      const now = Date.now();
+      const summary = scrubDeep(buildSummary(content, reportState(), now), scrubPII);
+      const { logs, manifest } = buildBundle(content, summary);
+      const status = await postReport(buildUserPayload({
+        key: getLicenseKey(), version: app.getVersion(), logs, manifest, summary,
+        input: { trying: scrubPII(trying), happened: scrubPII(happened), screenshot },
+      }));
+      log.info('Report.upload', { manifest, status, screenshot: !!screenshot });
       return status >= 200 && status < 300;
     } catch (err) {
       log.error('Report.upload failed', serializeErr(err));
