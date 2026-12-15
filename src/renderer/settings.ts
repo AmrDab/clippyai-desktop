@@ -253,6 +253,15 @@ async function loadConfig(): Promise<void> {
     });
   }
 
+  // Automatic technical reports (Reports v2) — default ON.
+  const autoRepEl = document.getElementById('setting-auto-reports') as HTMLInputElement | null;
+  if (autoRepEl) {
+    autoRepEl.checked = config.autoReportsEnabled !== false;
+    autoRepEl.addEventListener('change', () => {
+      window.clippy.updateSettings({ autoReportsEnabled: autoRepEl.checked });
+    });
+  }
+
   // "hey clippy" wake phrase (macOS only) — default ON.
   const summonEl = document.getElementById('setting-type-to-summon') as HTMLInputElement | null;
   if (summonEl) {
