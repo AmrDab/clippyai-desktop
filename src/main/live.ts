@@ -1,0 +1,252 @@
+/**
+ * Live mode (Power): talk to Clippy while he works.
+ *
+ * GPT-Live is Clippy's voice (realtime, full duplex, interruptible). It has no
+ * tools: when the user asks for something it delegates, and we run what the
+ * user said through the normal Power task (runUserMessage → brain → /v1/turn →
+ * approvals). Each step goes back into the voice session as quiet progress
+ * (session.thinking.append) and the result is spoken (session.commentary.append).
+ *
+ * The WebRTC connection lives in the bubble's page (renderer/live.ts). The
+ * server (/v1/live/session) forwards the SDP offer with its key and checks the
+ * plan and the monthly minutes; audio goes straight between the app and OpenAI.
+ */
+
+import { app, BrowserWindow, ipcMain } from 'electron';
+import { randomUUID } from 'crypto';
+import type { Brain } from './brain';
+import { runUserMessage } from './ipc';
+import * as dispatchMod from './dispatch';
+import * as approvalMod from './approval';
+import { getLicenseKey, getPlan } from './license';
+import { createLogger } from './logger';
+import { clip, taskFromTranscript, isStopRequest, approvalAnswer } from './live-core';
+
+const log = createLogger('Live');
+const API_BASE = 'https://api.clippyai.app';
+/** Ends a session nobody has spoken in for this long (and no task runs). */
+const IDLE_MS = 3 * 60_000;
+const LIVE_PLANS = new Set(['power', 'max']);
+/** Dev runs only: send Live requests to a staged server version (wrangler versions, 0% traffic). */
+function devHeaders(): Record<string, string> {
+  const v = !app.isPackaged ? process.env.CLIPPY_CF_VERSION : undefined;
+  return v ? { 'Cloudflare-Workers-Version-Overrides': `clippyai-api="${v}"` } : {};
+}
+
+let brain: Brain | null = null;
+let win: BrowserWindow | null = null;
+let active = false;
+let heard = '';
+let lastSpeechAt = 0;
+/** The delegation the running task answers; progress goes to it. */
+let taskDelegation: string | null = null;
+let pendingApproval: { id: string; summary: string } | null = null;
+let reportedSeconds = 0;
+let idleTimer: NodeJS.Timeout | null = null;
+let lastStepAt = 0;
+
+export function isLiveActive(): boolean { return active; }
+
+function toPage(channel: string, payload?: unknown): void {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function say(text: string, animate = 'Explain'): void {
+  toPage('clippy-speak', { text, animate });
+}
+
+function send(event: Record<string, unknown>): void {
+  toPage('live-command', { event_id: `c_${randomUUID()}`, ...event });
+}
+
+function thinking(delegationId: string, content: string): void {
+  send({ type: 'session.thinking.append', delegation_id: delegationId, content: clip(content) });
+}
+
+function commentary(delegationId: string, content: string): void {
+  send({ type: 'session.commentary.append', delegation_id: delegationId, content: clip(content) });
+}
+
+export function startLive(): void {
+  if (active || !win || win.isDestroyed()) return;
+  if (!LIVE_PLANS.has(getPlan())) {
+    say("Live mode is a Power feature: you talk, I do it while we chat. Want to unlock it?", 'GetAttention');
+    return;
+  }
+  active = true;
+  heard = '';
+  taskDelegation = null;
+  reportedSeconds = 0;
+  lastSpeechAt = Date.now();
+  log.info('Live.start');
+  toPage('live-control', { action: 'start' });
+  say("I'm listening. Just talk to me, and interrupt me any time.", 'GetAttention');
+  armIdle();
+}
+
+export function stopLive(reason = 'user'): void {
+  if (!active) return;
+  active = false;
+  log.info('Live.stop', { reason });
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+  toPage('live-control', { action: 'stop' });
+}
+
+export function toggleLive(): void {
+  if (active) stopLive(); else startLive();
+}
+
+function armIdle(): void {
+  if (idleTimer) clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (!active) return;
+    if (taskDelegation || Date.now() - lastSpeechAt < IDLE_MS) { armIdle(); return; }
+    stopLive('idle');
+    say('I stopped listening since it went quiet. Start Live mode again any time.', 'Wave');
+  }, IDLE_MS);
+}
+
+async function reportUsage(sessionId: string | undefined, seconds: number): Promise<void> {
+  const delta = Math.max(0, Math.floor(seconds) - reportedSeconds);
+  if (delta <= 0) return;
+  reportedSeconds += delta;
+  try {
+    await fetch(`${API_BASE}/v1/live/usage`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${getLicenseKey()}`, 'Content-Type': 'application/json', ...devHeaders() },
+      body: JSON.stringify({ session_id: sessionId, seconds: delta }),
+    });
+  } catch (err) {
+    log.warn('Live.usage report failed', { err: String(err) });
+  }
+}
+
+async function onDelegation(id: string): Promise<void> {
+  const text = taskFromTranscript(heard);
+  heard = '';
+  log.info('Live.delegation', { id, text: text.slice(0, 200) });
+  if (!text) { commentary(id, "I didn't catch that."); return; }
+
+  // A spoken answer to the "Can I …?" card.
+  if (pendingApproval) {
+    const answer = approvalAnswer(text);
+    if (answer) {
+      approvalMod.resolveApproval(pendingApproval.id, answer === 'yes');
+      thinking(id, answer === 'yes' ? 'The user approved; the task continues.' : 'The user said no; that step is skipped.');
+      return;
+    }
+  }
+
+  if (isStopRequest(text)) {
+    const stopped = brain?.stopTask() ?? false;
+    taskDelegation = null;
+    commentary(id, stopped ? 'Stopped the task.' : 'Nothing was running.');
+    return;
+  }
+
+  if (!brain || !win || win.isDestroyed()) return;
+  taskDelegation = id;
+  thinking(id, `Working on: ${text}`);
+  let reply = '';
+  try {
+    reply = await dispatchMod.whileWorking(() => runUserMessage(brain!, win!, text));
+  } catch (err) {
+    log.error('Live task threw', { err: String(err) });
+    reply = 'That failed with an error.';
+  }
+  // A newer request replaced this one: its own result will be spoken.
+  if (taskDelegation !== id) return;
+  taskDelegation = null;
+  if (active) commentary(id, `Result: ${reply || 'Done.'}`);
+}
+
+function onBrainEmit(channel: string, payload?: unknown): void {
+  if (!active || !taskDelegation) return;
+  if (channel === 'tool-step') {
+    const p = payload as { tool?: string; narration?: string };
+    const now = Date.now();
+    if (now - lastStepAt < 1200) return; // keep the voice from narrating every click
+    lastStepAt = now;
+    thinking(taskDelegation, p.narration || `Using ${p.tool}`);
+  }
+}
+
+function onApproval(e: approvalMod.ApprovalEvent): void {
+  if (e.type === 'ask') {
+    pendingApproval = { id: e.id, summary: e.summary };
+    if (active && taskDelegation) commentary(taskDelegation, `Ask the user to approve this step, yes or no: ${e.summary}`);
+  } else if (pendingApproval?.id === e.id) {
+    pendingApproval = null;
+  }
+}
+
+type LiveEvent = { type?: string; delta?: string; delegation?: { id?: string }; usage?: { seconds?: number }; session?: { id?: string }; reason?: string; error?: unknown };
+
+export function initLive(brainRef: Brain, mainWindow: BrowserWindow): void {
+  if (brain) return;
+  brain = brainRef;
+  win = mainWindow;
+  brainRef.onEmit(onBrainEmit);
+  approvalMod.onApprovalEvent(onApproval);
+
+  // Dev runs only: start Live mode once the page is up (scripted end-to-end check).
+  if (!app.isPackaged && process.env.CLIPPY_LIVE_AUTOSTART === '1') {
+    mainWindow.webContents.once('did-finish-load', () => setTimeout(startLive, 4000));
+  }
+
+  ipcMain.handle('live-offer', async (event, sdp: unknown) => {
+    if (event.sender !== mainWindow.webContents || !active || typeof sdp !== 'string') return { error: 'not_active' };
+    try {
+      const r = await fetch(`${API_BASE}/v1/live/session`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getLicenseKey()}`, 'Content-Type': 'application/json', ...devHeaders() },
+        body: JSON.stringify({ sdp }),
+      });
+      const body = (await r.json()) as { sdp?: string; error?: string; session_id?: string };
+      log.info('Live.session', { status: r.status, error: body.error, session: body.session_id });
+      if (!r.ok || !body.sdp) {
+        stopLive('session_error');
+        say(
+          body.error === 'live_capped' ? "You've used this month's Live mode minutes. I'm still here by text and the mic button."
+            : body.error === 'live_not_entitled' ? 'Live mode is a Power feature. Want to unlock it?'
+              : "I couldn't start Live mode just now. Try again in a moment.",
+          'Alert',
+        );
+        return { error: body.error || 'failed' };
+      }
+      return { sdp: body.sdp };
+    } catch (err) {
+      log.warn('Live.session failed', { err: String(err) });
+      stopLive('network');
+      say("I couldn't reach the server for Live mode. Check the internet and try again.", 'Alert');
+      return { error: 'network' };
+    }
+  });
+
+  ipcMain.on('live-event', (event, ev: LiveEvent) => {
+    if (event.sender !== mainWindow.webContents || !ev || typeof ev.type !== 'string') return;
+    switch (ev.type) {
+      case 'session.input_transcript.delta':
+        heard += ev.delta ?? '';
+        lastSpeechAt = Date.now();
+        break;
+      case 'session.delegation.created':
+        if (ev.delegation?.id) void onDelegation(ev.delegation.id);
+        break;
+      case 'session.usage.updated':
+        void reportUsage(undefined, ev.usage?.seconds ?? 0);
+        break;
+      case 'session.closed':
+        log.info('Live.closed', { reason: ev.reason, seconds: ev.usage?.seconds });
+        void reportUsage(ev.session?.id, ev.usage?.seconds ?? 0);
+        if (active) stopLive(`closed:${ev.reason}`);
+        break;
+      case 'connection.failed':
+        if (active) { stopLive('connection'); say('Live mode lost its connection. Start it again any time.', 'Alert'); }
+        break;
+      case 'error':
+        log.warn('Live.error', { error: JSON.stringify(ev.error ?? ev).slice(0, 300) });
+        break;
+    }
+  });
+}

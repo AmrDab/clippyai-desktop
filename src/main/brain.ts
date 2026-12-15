@@ -1935,6 +1935,7 @@ export class Brain {
           const toolStart = Date.now();
           telemetry.taskToolUsed(call.name);
           log.info('Tool.call', { step: step + 1, tool: call.name, args: redactArgs(call.args) });
+          this.emit('tool-step', { tool: call.name, narration: TOOL_META[call.name]?.narration });
           // Trigger an in-progress animation BEFORE the tool runs so the
           // sprite shows what Clippy is doing during the wait. Without
           // this, the sprite freezes on Thinking for the full tool duration
@@ -3371,7 +3372,17 @@ ${typingLine}`;
     return map[error] || detail || 'Something went wrong.';
   }
 
+  /** Live mode (live.ts) follows the running task through what the brain sends the bubble. */
+  private emitListeners = new Set<(channel: string, payload?: unknown) => void>();
+  onEmit(fn: (channel: string, payload?: unknown) => void): () => void {
+    this.emitListeners.add(fn);
+    return () => { this.emitListeners.delete(fn); };
+  }
+
   private emit(channel: string, payload?: unknown): void {
+    for (const fn of this.emitListeners) {
+      try { fn(channel, payload); } catch (err) { log.warn('emit listener failed', { channel, err: String(err) }); }
+    }
     if (this.win.isDestroyed()) return;
     if (payload === undefined) this.win.webContents.send(channel);
     else this.win.webContents.send(channel, payload);

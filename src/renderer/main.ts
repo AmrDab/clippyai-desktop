@@ -8,6 +8,7 @@ import { VOICE_ACCELERATOR_DEFAULT, acceleratorLabel } from '../main/hotkey-defs
 import { EASE_OUT, DUR, reducedMotion } from './motion';
 import { silentGapMs, AFTER_SPEECH_MS, type ScriptPayload, type ScriptLine } from '../main/first-run';
 import { reactToDrop, lookFor, emptyDragState } from './drag-react';
+import { LiveClient } from './live';
 
 // Window.clippy types live in src/preload/api.d.ts (single source of truth).
 
@@ -87,6 +88,14 @@ async function init(): Promise<void> {
   const canvas = document.getElementById('clippy-canvas') as HTMLCanvasElement;
   const clippyCtrl = new ClippyController(canvas, spriteDataUri, agentData, hdSprite);
   const tts = new TTS();
+  // Live mode (main/live.ts): Clippy's realtime voice replaces the speech voice while it is on.
+  const live = new LiveClient();
+  live.onSpeaking = (speaking) => { if (speaking) clippyCtrl.playNamed('Explain'); };
+  window.clippy.onLiveControl?.((p) => {
+    if (p.action === 'start') { tts.stop(); void live.start(); } else live.stop();
+  });
+  window.clippy.onLiveCommand?.((ev) => live.send(ev));
+  const speakAloud = (text: string): void => { if (!live.active) tts.speak(text); };
   // Saved Text-to-speech setting (or mute): what waking up restores.
   let ttsWanted = true;
 
@@ -186,10 +195,10 @@ async function init(): Promise<void> {
           bubbleCtrl.hide();
         },
       })), { tint: 'default', onDismiss: () => window.clippy.momentIgnored?.(momentId) });
-      tts.speak(safeText);
+      speakAloud(safeText);
     } else if (safeText) {
       bubbleCtrl.speak(safeText, tint ? { tint } : {});
-      tts.speak(safeText);
+      speakAloud(safeText);
     }
     if (animate) clippyCtrl.playNamed(animate);
     // Track rule source for context-menu "Don't suggest this again" / "Less of this".
@@ -267,7 +276,7 @@ async function init(): Promise<void> {
         { label: 'Maybe later', variant: 'ghost', onClick: () => { bubbleCtrl.hide(); } },
       ], { tint: 'default' });
     }
-    tts.speak(safeText);
+    speakAloud(safeText);
     clippyCtrl.playNamed('Alert');
   });
   // Tell main when the user is mid-conversation (draft, open chat, prompt waiting)
@@ -322,7 +331,7 @@ async function init(): Promise<void> {
       if (!countdown.isConnected) { if (tick) clearInterval(tick); tick = null; return; }
       if (render() === 0) { answer(false); bubbleCtrl.hide(); }
     }, 1000);
-    tts.speak('Can I go ahead?');
+    speakAloud("Can I go ahead?");
     clippyCtrl.playNamed('GetAttention');
   });
 

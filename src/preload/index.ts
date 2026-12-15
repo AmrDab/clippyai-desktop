@@ -59,6 +59,15 @@ contextBridge.exposeInMainWorld('clippy', {
   onSpeak: (cb: (payload: { text: string; animate: string; tint?: 'info' | 'warning' | 'error' | 'success' }) => void) => {
     ipcRenderer.on('clippy-speak', (_e, payload) => cb(payload));
   },
+  // Live mode (main/live.ts): the page holds the WebRTC link to the voice model.
+  liveOffer: (sdp: string) => ipcRenderer.invoke('live-offer', sdp),
+  liveEvent: (ev: unknown) => ipcRenderer.send('live-event', ev),
+  onLiveControl: (cb: (p: { action: 'start' | 'stop' }) => void) => {
+    ipcRenderer.on('live-control', (_e, p) => cb(p));
+  },
+  onLiveCommand: (cb: (ev: Record<string, unknown>) => void) => {
+    ipcRenderer.on('live-command', (_e, ev) => cb(ev));
+  },
   // A streamed reply's text so far; '' clears it (brain.ts, faster replies).
   onSpeakPartial: (cb: (payload: { taskId: string; text: string }) => void) => {
     ipcRenderer.on('clippy-speak-partial', (_e, payload) => cb(payload));

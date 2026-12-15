@@ -61,8 +61,16 @@ export function afterApprovals(show: () => void): void {
 export type ApprovalEvent = { type: 'ask'; id: string; summary: string; reason?: string } | { type: 'done'; id: string };
 let watcher: ((e: ApprovalEvent) => void) | null = null;
 export function watchApprovals(fn: ((e: ApprovalEvent) => void) | null): void { watcher = fn; }
+/** Live mode reads the card out and takes a spoken yes / no. */
+const extraWatchers = new Set<(e: ApprovalEvent) => void>();
+export function onApprovalEvent(fn: (e: ApprovalEvent) => void): () => void {
+  extraWatchers.add(fn);
+  return () => { extraWatchers.delete(fn); };
+}
 function tell(e: ApprovalEvent): void {
-  try { watcher?.(e); } catch (err) { log.warn('approval watcher failed', { err: String(err) }); }
+  for (const fn of [watcher, ...extraWatchers]) {
+    try { fn?.(e); } catch (err) { log.warn('approval watcher failed', { err: String(err) }); }
+  }
 }
 
 function finish(id: string, result: ApprovalResult): boolean {

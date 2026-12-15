@@ -242,6 +242,10 @@ interface Window {
     onTaskStep?: (cb: (step: { label: string; tool: string }) => void) => void;
     /** v0.17.0 — Voice input (offline whisper.cpp transcription) */
     transcribeAudio?: (wav: Uint8Array, initialPrompt?: string) => Promise<{ ok: boolean; text?: string; error?: string; elapsedMs?: number }>;
+    liveOffer?: (sdp: string) => Promise<{ sdp?: string; error?: string }>;
+    liveEvent?: (ev: unknown) => void;
+    onLiveControl?: (cb: (p: { action: 'start' | 'stop' }) => void) => void;
+    onLiveCommand?: (cb: (ev: Record<string, unknown>) => void) => void;
     sttStatus?: () => Promise<{ ready: boolean; reason?: string }>;
     /** Voice input microphone chosen in Settings → Voice; deviceId '' = Automatic. */
     getMicDevice?: () => Promise<{ deviceId: string; label: string }>;

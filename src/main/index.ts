@@ -121,6 +121,7 @@ import { brainSettingsStore } from './brain';
 import * as approvalMod from './approval';
 import * as telemetry from './telemetry';
 import * as dispatchMod from './dispatch';
+import { initLive } from './live';
 import { runUserMessage } from './ipc';
 import { refreshTrayTooltip } from './tray';
 import { getLicenseKey } from './license';
@@ -595,6 +596,7 @@ function launchMainApp(): void {
   registerHotkey(mainWindow, brain);
   wireCloseToSleep(brain, mainWindow);
   wireDispatch(brain, mainWindow);
+  initLive(brain, mainWindow);
 
   // v0.16.0 — start the cursor position pump at 1Hz so Clippy can glance
   // toward the user's cursor. Renderer's cursor-look logic throttles
@@ -692,6 +694,7 @@ function launchWithOnboarding(): void {
   registerHotkey(mainWindow, brain);
   wireCloseToSleep(brain, mainWindow);
   wireDispatch(brain, mainWindow);
+  initLive(brain, mainWindow);
   gamesMod.setMainWindow(mainWindow);
 
   // Wire updater here too — unlicensed users are the MOST likely to be on

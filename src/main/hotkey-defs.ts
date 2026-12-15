@@ -26,6 +26,8 @@ export function summonTransition(
   return mode === 'awake' ? { mode: 'sleep', show: false } : { mode: 'awake', show: true };
 }
 export const VOICE_ACCELERATOR_DEFAULT = 'CommandOrControl+Shift+Space';
+/** Live mode on / off (Power): talk while Clippy works. */
+export const LIVE_ACCELERATOR = 'Ctrl+Alt+Space';
 export const WRITING_ASSIST_ACCELERATOR = 'Alt+G';
 
 export type KeycapPlatform = 'mac' | 'win';

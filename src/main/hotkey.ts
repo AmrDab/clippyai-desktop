@@ -3,7 +3,8 @@ import { Brain, brainSettingsStore as settingsStore } from './brain';
 import { createLogger } from './logger';
 import { triggerWritingAssist } from './writing-assist';
 import { getOnboardingWindow } from './window';
-import { SUMMON_ACCELERATOR, VOICE_ACCELERATOR_DEFAULT, WRITING_ASSIST_ACCELERATOR, summonTransition } from './hotkey-defs';
+import { SUMMON_ACCELERATOR, VOICE_ACCELERATOR_DEFAULT, WRITING_ASSIST_ACCELERATOR, LIVE_ACCELERATOR, summonTransition } from './hotkey-defs';
+import { toggleLive } from './live';
 
 const log = createLogger('Hotkey');
 
@@ -51,6 +52,12 @@ export function registerHotkey(win: BrowserWindow, brain: Brain): void {
 
     win.webContents.send('mode-change', next.mode);
   });
+
+  // Live mode (Power): realtime voice while Clippy works (live.ts).
+  if (!globalShortcut.register(LIVE_ACCELERATOR, () => {
+    if (brain.getMode() !== 'awake') { log.info('Live.hotkey ignored (sleeping)'); return; }
+    toggleLive();
+  })) log.warn('Live hotkey registration failed', { shortcut: LIVE_ACCELERATOR });
 
   // v0.17.0 — Voice input toggle. Default Ctrl+Shift+Space. The user can
   // disable voice entirely from Settings; we still register the hotkey

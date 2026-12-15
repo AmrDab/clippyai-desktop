@@ -5,6 +5,7 @@ import { createSettingsWindow, createLogWindow } from './window';
 import { getBuddyName } from './license';
 import * as followMe from './follow-me';
 import * as games from './games';
+import { isLiveActive, toggleLive } from './live';
 import { isByokActive, getBrainLabel } from './byok';
 import { getPendingUpdateVersion, installUpdate, installOnUserQuit, setOnUpdateStateChange } from './updater';
 import { appIconPath } from './app-icon';
@@ -69,6 +70,14 @@ export function setupTray(win: BrowserWindow, brain: Brain): Tray {
         },
       },
       { type: 'separator' },
+      {
+        // Live mode (Power): talk while Clippy works. Ctrl+Alt+Space.
+        label: 'Live mode (talk while I work)',
+        type: 'checkbox' as const,
+        checked: isLiveActive(),
+        accelerator: 'Ctrl+Alt+Space',
+        click: () => { toggleLive(); updateMenu(); },
+      },
       {
         // v0.19.0 — follow-me toggle. Label reflects current state so the
         // user always knows whether follow mode is active.
