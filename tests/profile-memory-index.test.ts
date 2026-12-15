@@ -27,7 +27,7 @@ import { appendMemory, loadProfileBundle } from '../src/main/profile';
 describe('profile memory indexing', () => {
   it('appendMemory writes the bullet and hands it to the indexer', () => {
     appendMemory('prefers Apple Mail');
-    expect(fs.readFileSync(path.join(dir, 'profile', 'MEMORY.md'), 'utf-8')).toContain('prefers Apple Mail');
+    expect(fs.readFileSync(path.join(dir, 'Clippy', 'Clippy memory.md'), 'utf-8')).toContain('prefers Apple Mail'); // Documents/Clippy (getPath mock returns one dir)
     expect(indexMemoryBestEffort).toHaveBeenCalledWith(expect.objectContaining({ text: 'prefers Apple Mail' }));
   });
   it('loading the bundle reindexes existing MEMORY.md bullets when the index is empty', async () => {

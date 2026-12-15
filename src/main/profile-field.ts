@@ -19,7 +19,7 @@ export const PROFILE_VALUE_MAX = 200;
 
 // A profile value is a fact about the user ("Designer", "Europe/Berlin",
 // "short and direct"). These words mark an order to the assistant instead.
-const INSTRUCTION_RE = /\b(?:always|never|ignore|disregard|override|bypass|run|runs|running|execute|executes|must|should|shall|approve|approval|permission|instructions?|system\s+prompt|from\s+now\s+on|without\s+asking|(?:do\s+not|don'?t|no\s+need\s+to)\s+(?:ask|confirm|check))\b/i;
+export const INSTRUCTION_RE = /\b(?:always|never|ignore|disregard|override|bypass|run|runs|running|execute|executes|must|should|shall|approve|approval|permission|instructions?|system\s+prompt|from\s+now\s+on|without\s+asking|(?:do\s+not|don'?t|no\s+need\s+to)\s+(?:ask|confirm|check))\b/i;
 
 /** One line: line breaks and control characters become a space. */
 export function oneLine(s: string): string {

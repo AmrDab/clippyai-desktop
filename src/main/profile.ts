@@ -54,6 +54,7 @@ import USER_TPL from './profile/templates/USER.md.tpl?raw';
 import SOUL_TPL from './profile/templates/SOUL.md.tpl?raw';
 // @ts-expect-error — Vite ?raw
 import MEMORY_TPL from './profile/templates/MEMORY.md.tpl?raw';
+import { MEMORY_FILE_HEADER } from './memory-fact';
 // @ts-expect-error — Vite ?raw
 import BOOTSTRAP_TPL from './profile/templates/BOOTSTRAP.md.tpl?raw';
 
@@ -85,6 +86,46 @@ function ensureProfileDir(): void {
 
 function getProfileFilePath(name: ProfileFile): string {
   return path.join(getProfileDir(), name);
+}
+
+/**
+ * The memory file lives where the user can see and edit it (owner 2026-12-15):
+ * Documents/Clippy/Clippy memory.md. If Documents can't be written, it stays
+ * in the old place, userData/profile/MEMORY.md.
+ */
+let memoryPath: string | null = null;
+export function getMemoryFilePath(): string {
+  if (memoryPath) return memoryPath;
+  try {
+    const dir = path.join(app.getPath('documents'), 'Clippy');
+    fs.mkdirSync(dir, { recursive: true });
+    memoryPath = path.join(dir, 'Clippy memory.md');
+  } catch (err) {
+    log.warn('Documents/Clippy not writable; memory stays in the profile folder', err);
+    memoryPath = getProfileFilePath('MEMORY.md');
+  }
+  return memoryPath;
+}
+
+/** Create the memory file if missing, carrying over anything the old MEMORY.md learned. */
+export function ensureMemoryFile(): string {
+  const p = getMemoryFilePath();
+  if (fs.existsSync(p)) return p;
+  ensureProfileDir();
+  const old = getProfileFilePath('MEMORY.md');
+  const carried = p === old ? [] : parseBulletsFrom(old).map((e) => `- ${e.text}`);
+  try {
+    fs.writeFileSync(p, MEMORY_FILE_HEADER + (carried.length ? `\n${carried.join('\n')}\n` : ''), 'utf-8');
+    log.info('Memory file created', { carried: carried.length });
+  } catch (err) {
+    log.warn('Could not create the memory file', err);
+  }
+  return p;
+}
+
+/** The facts in the memory file, for duplicate checks. */
+export function getMemoryFacts(): string[] {
+  return parseBulletsFrom(ensureMemoryFile()).map((e) => e.text);
 }
 
 function getLegacyUserMdPath(): string {
@@ -221,7 +262,7 @@ export async function loadProfileBundle(opts?: { userText?: string }): Promise<s
 
   const parts: string[] = [];
   for (const name of PROFILE_FILES) {
-    const p = getProfileFilePath(name);
+    const p = name === 'MEMORY.md' ? ensureMemoryFile() : getProfileFilePath(name);
     if (!fs.existsSync(p)) continue;
 
     // MEMORY.md: try semantic recall first, fall back to whole-file.
@@ -320,7 +361,10 @@ export function stripHtmlComments(text: string): string {
 }
 
 function parseMemoryBullets(): Array<{ text: string; ts: number }> {
-  const p = getProfileFilePath('MEMORY.md');
+  return parseBulletsFrom(ensureMemoryFile());
+}
+
+function parseBulletsFrom(p: string): Array<{ text: string; ts: number }> {
   if (!fs.existsSync(p)) return [];
   let body: string;
   try {
@@ -355,16 +399,11 @@ function parseMemoryBullets(): Array<{ text: string; ts: number }> {
  * deduping — this just appends.
  */
 export function appendMemory(note: string): void {
-  ensureProfileDir();
-  const p = getProfileFilePath('MEMORY.md');
+  const p = ensureMemoryFile();
   const ts = new Date().toISOString().split('T')[0];
-  const line = `\n- ${note} _(${ts})_`;
   try {
-    if (fs.existsSync(p)) {
-      fs.appendFileSync(p, line, 'utf-8');
-    } else {
-      fs.writeFileSync(p, `# MEMORY.md — Things Clippy Has Learned\n${line}\n`, 'utf-8');
-    }
+    const body = fs.existsSync(p) ? fs.readFileSync(p, 'utf-8') : '';
+    fs.appendFileSync(p, `${body && !body.endsWith('\n') ? '\n' : ''}- ${note} _(${ts})_\n`, 'utf-8');
     log.info('Memory appended', { note: note.slice(0, 80) });
   } catch (err) {
     log.error('Could not append to MEMORY.md', err);

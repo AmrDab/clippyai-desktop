@@ -3489,7 +3489,7 @@ ${typingLine}`;
       const cf = clawdFallbackMod;
       const mb = macBridgeMod;
       const m = mcpChromeMod;
-      return { clawd: cf.isClawdReady(), bridge: mb.isBridgeAvailable(), mcp_chrome: !!m.getMcpChromeStatus()?.ready, reach: process.platform === 'win32' || process.platform === 'darwin', selection: process.platform === 'win32' };
+      return { clawd: cf.isClawdReady(), bridge: mb.isBridgeAvailable(), mcp_chrome: !!m.getMcpChromeStatus()?.ready, reach: process.platform === 'win32' || process.platform === 'darwin', selection: process.platform === 'win32', memory: true };
     } catch { return {}; }
   }
 
@@ -3683,6 +3683,8 @@ ${typingLine}`;
           reach: process.platform === 'win32' || process.platform === 'darwin',
           // get_selection + replace_selection (selection.ts): Windows only for now.
           selection: process.platform === 'win32',
+          // remember (memory-fact.ts): writes Documents/Clippy/Clippy memory.md.
+          memory: true,
         };
       } catch { /* non-fatal — omit caps; worker keeps full catalog (no regression) */ }
       // v0.18.1 — prune stale screenshots from history before serialize.

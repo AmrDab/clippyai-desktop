@@ -92,6 +92,7 @@ import { classifyMessagesTree, type SendVerdict } from './send-verify';
 import { getMainWindow } from './window';
 import * as profileMod from './profile';
 import { sanitizeProfileUpdate } from './profile-field';
+import { sanitizeMemoryFact, isDuplicateFact } from './memory-fact';
 import { rememberClipboard } from './tool-undo';
 // v0.24 — persistent PowerShell host (plan §2.4). Every win32 PowerShell call
 // below goes through psScript / psCommand: in the long-lived host when it is
@@ -5395,6 +5396,19 @@ async function updateUserProfileField(params: Record<string, unknown>): Promise<
   }
 }
 
+/** remember: one fact into the user's memory file (Documents/Clippy), read before every turn. */
+async function rememberFact(params: Record<string, unknown>): Promise<ToolResult> {
+  const r = sanitizeMemoryFact(params.fact);
+  if (!r.ok) return { text: r.error };
+  try {
+    if (isDuplicateFact(r.fact, profileMod.getMemoryFacts())) return { text: `Already in my memory: ${r.fact}` };
+    profileMod.appendMemory(r.fact);
+    return { text: `Saved to my memory file: ${r.fact}` };
+  } catch (err) {
+    return { text: `(error:MEMORY_WRITE_FAILED) ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
+
 async function finishOnboardingChat(_params: Record<string, unknown>): Promise<ToolResult> {
   try {
     profileMod.deleteBootstrap();
@@ -5441,6 +5455,7 @@ async function replaceFocusedText(params: { text?: unknown; value?: unknown }): 
 
 const TOOL_MAP: Record<string, (params: Record<string, unknown>) => Promise<ToolResult>> = {
   update_user_profile: updateUserProfileField,
+  remember: rememberFact,
   finish_onboarding_chat: finishOnboardingChat,
   read_screen: readScreen,
   get_active_window: getActiveWindow,

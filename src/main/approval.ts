@@ -311,6 +311,7 @@ const LABELS: Record<string, Label> = {
   clawd_task: R('task', (a) => `Hand off desktop task: ${s(a.task)}`),
   find_skill: R('query|intent', (a) => `Search ClawHub for a skill: ${q(a.query ?? a.intent)}`),
   install_skill: R('slug', (a) => `Install skill ${s(a.slug)}${has(a.version) ? ` version ${s(a.version)}` : ''}`),
+  remember: () => 'Remember this about you',
   update_user_profile: (a) => (has(a.field) ? `Remember your ${s(a.field, 30).replace(/_/g, ' ')}` : 'Update your profile'),
   finish_onboarding_chat: () => 'Finish the getting-to-know-you chat',
 };

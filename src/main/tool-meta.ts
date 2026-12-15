@@ -311,6 +311,7 @@ export const TOOL_META: Record<string, ToolMeta> = {
   stop_following: { tier: 2, cost: 'cheap', description: 'Stop following the cursor and stay in place', actionClass: 'desktop_input', narration: 'Standing still' },
   // v0.20.0-alpha.8 — profile / bootstrap ritual (openclaw-inspired)
   update_user_profile:    { tier: 1, cost: 'cheap', description: 'Persist a single field to USER.md (the user profile bundle). Used during the BOOTSTRAP ritual and any time the user reveals something durable about themselves.', actionClass: 'read_only', narration: 'Remembering' },
+  remember:               { tier: 1, cost: 'cheap', description: "Save one short fact about the user to Clippy's memory file (Documents/Clippy/Clippy memory.md), read before every turn.", actionClass: 'read_only', narration: 'Remembering' },
   finish_onboarding_chat: { tier: 1, cost: 'cheap', description: 'Mark the first-run BOOTSTRAP onboarding ritual complete. Deletes BOOTSTRAP.md so the ritual never runs again. Call exactly once when all profile questions are answered or explicitly skipped.', actionClass: 'read_only', narration: 'Got it' },
 };
 
