@@ -18,6 +18,7 @@
  */
 
 import { execFile, spawn, ChildProcess } from 'child_process';
+import { listProcessesMac, killProcessMac, resolveKillTargetsMac } from './mac-processes';
 import { promisify } from 'util';
 import path from 'path';
 import fs from 'fs';
@@ -3189,6 +3190,7 @@ async function systemInfo(params: Record<string, unknown>): Promise<ToolResult> 
 }
 
 async function listProcesses(params: Record<string, unknown>): Promise<ToolResult> {
+  if (process.platform === 'darwin') return listProcessesMac(params);
   const sortBy = String(params.sortBy || 'ram');
   const top = String(Number(params.top) || 10);
   const args = ['-sortBy', sortBy, '-top', top];
@@ -5066,6 +5068,7 @@ function killProcessArgs(params: Record<string, unknown>): string[] {
 }
 
 async function killProcess(params: Record<string, unknown>): Promise<ToolResult> {
+  if (process.platform === 'darwin') return killProcessMac(params);
   const args = killProcessArgs(params);
   if (args.length === 0) return { text: 'Error: procPid, name or window is required' };
   return await runComScript('com-kill-process.ps1', args, 20000);
@@ -5078,6 +5081,7 @@ async function killProcess(params: Record<string, unknown>): Promise<ToolResult>
  * for approval-policy's named-app exception.
  */
 export async function resolveKillTargets(params: Record<string, unknown>): Promise<KillTarget[] | null> {
+  if (process.platform === 'darwin') return resolveKillTargetsMac(params);
   const args = killProcessArgs(params);
   if (args.length === 0) return null;
   const r = await runComScriptStructured('com-kill-process.ps1', [...args, '-resolveOnly'], 20000);

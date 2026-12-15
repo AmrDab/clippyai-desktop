@@ -69,9 +69,13 @@ const supported = (tool, platform) => isToolSupportedOnPlatform(TOOL_META[tool],
 
 // ── On darwin: Windows-only tools must NOT be supported ──────────────────────
 const WIN32_ONLY = [
-  'speak_text', 'kill_process', 'list_processes', 'ping_host',
+  'speak_text', 'ping_host',
   'zip_files', 'unzip_files', 'hash_file', 'system_info',
 ];
+// Mac versions since 2026-12-15 (mac-processes.ts): offered on both.
+for (const tool of ['kill_process', 'list_processes']) {
+  assert(supported(tool, 'darwin') === true && supported(tool, 'win32') === true, `${tool} supported on darwin and win32`, 'process tool missing on a platform');
+}
 for (const tool of WIN32_ONLY) {
   assert(TOOL_META[tool] !== undefined, `registry has ${tool}`, 'tool missing from TOOL_META');
   assert(supported(tool, 'darwin') === false, `${tool} NOT supported on darwin`, 'leaked into the macOS catalog');
