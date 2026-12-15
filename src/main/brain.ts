@@ -75,7 +75,10 @@ import { isPlainChat, type PlainChatContext } from './plain-chat';
 import { freshUnsolicited, unsolicitedNote, type Unsolicited } from './unsolicited';
 import * as telemetry from './telemetry';
 import Store from 'electron-store';
-import { createLogger, serializeErr, setCurrentTaskId, redactArgs, resultForLog } from './logger';
+import { createLogger, serializeErr, setCurrentTaskId, redactArgs, resultForLog, getLastTaskActivityAt, noteTaskActivity } from './logger';
+import { startTaskWatchdog, withHeartbeat, HANG_IDLE_MS } from './task-watchdog';
+import { sendAutoReport } from './auto-report';
+import { isReportableTurnError } from './auto-report-caps';
 import { offerReply } from './offer-reply';
 import { randomUUID } from 'crypto';
 import { REQUEST_ID_HEADER, newRequestId, withRequestId } from './turn-request-id';
@@ -147,6 +150,10 @@ import * as byokMod from './byok';
 const log = createLogger('Brain');
 const API_BASE = 'https://api.clippyai.app';
 const TURN_ENDPOINT = `${API_BASE}/v1/turn`;
+
+// #58 — what the user sees when a task is ended for showing no sign of life, and how long it gets to unwind first.
+const HUNG_MESSAGE = 'Something went wrong — try again.';
+const HANG_RELEASE_MS = 5000;
 
 /** GET url; true on any HTTP response within timeoutMs, false on error or timeout. */
 function probeServer(url: string, timeoutMs: number): Promise<boolean> {
@@ -669,6 +676,10 @@ interface BrainSettings {
    * yet gate live firing. The Settings UI surface lands with the live flip.
    */
   proactiveConfidenceThreshold: number;
+  /** Reports v2 — send a technical report (no messages, no screen content) when a task hangs or fails on our side. */
+  autoReportsEnabled: boolean;
+  /** Reports v2 — epoch ms of the automatic reports sent in the last 24 h (client caps, auto-report-caps.ts). */
+  autoReportSentAt: number[];
 }
 
 const settingsStore = new Store<BrainSettings>({
@@ -708,6 +719,8 @@ const settingsStore = new Store<BrainSettings>({
     // v0.20.0 "Lumiere" — conservative, silence-biased default (memo §7).
     // Read in SHADOW MODE only this milestone.
     proactiveConfidenceThreshold: 0.55,
+    autoReportsEnabled: true,
+    autoReportSentAt: [],
   },
 });
 
@@ -825,6 +838,10 @@ export class Brain {
   // and aborts, letting the new message take over. Resets at the start of
   // every new execution.
   private cancelRequested = false;
+  // Reports v2 / #58 — a task with no sign of life for 120 s is ended visibly (task-watchdog.ts).
+  private stopHangWatch: (() => void) | null = null;
+  private hangFired = false;
+  private runningTaskId: string | null = null;
   /** In-flight /v1/turn requests and retry waits: a cancel aborts them at once (turn-abort.ts). */
   private readonly turnWaits = new AbortRegistry();
   /** v0.18.1 — populated when cancellation is fired by user-takeover. */
@@ -1394,6 +1411,15 @@ export class Brain {
     this.cancelRequested = false;
     this.stopRequested = false;
     this.cancelReason = null;
+    this.hangFired = false;
+    this.runningTaskId = task_id;
+    const taskStartedAt = Date.now();
+    this.stopHangWatch?.();
+    this.stopHangWatch = startTaskWatchdog({
+      lastActivity: () => Math.max(taskStartedAt, getLastTaskActivityAt()),
+      waitingOnUser: () => approvalMod.hasPendingApproval(),
+      onHang: () => this.onTaskHung(task_id),
+    });
     // v0.21 — remember the request so the free Power pass can re-run it.
     // A bare "yes" to Clippy's Power offer keeps the request it was about.
     if (!(this.lastUserRequest && isBareConsent(text))) this.lastUserRequest = text;
@@ -1607,6 +1633,11 @@ export class Brain {
           if (this.mode === 'sleep') {
             log.info('Task aborted — sleep');
             abortReason = 'sleep';
+          } else if (this.hangFired) {
+            // Already told the user when the watchdog fired (onTaskHung).
+            log.info('Task aborted — no sign of life');
+            finalSpoken = HUNG_MESSAGE;
+            abortReason = 'hung';
           } else if (this.stopRequested) {
             log.info('Task aborted — user pressed Stop');
             finalSpoken = 'Stopped. Say "keep going" to pick it back up.';
@@ -1697,6 +1728,7 @@ export class Brain {
         if (isError(resp)) {
           log.info('Turn.error', { step: step + 1, error: resp.error, detail: resp.detail, elapsed_ms: turnMs, request_id: resp.request_id });
           telemetry.taskTurnError(resp.error);
+          if (isReportableTurnError(resp.error)) void sendAutoReport('task_error');
           if (resp.error === 'limit_reached') telemetry.track('upsell_shown', { trigger: 'limit_reached', cta: 'power', pass_available: false });
           const msg = this.errorMessage(resp.error, resp.detail || resp.message);
           // Onboarding v3: no key at all opens the email + code screen instead of a dead end.
@@ -2077,7 +2109,7 @@ export class Brain {
           }
 
           try {
-            const result = await executeTool(call.name, call.args);
+            const result = await withHeartbeat(noteTaskActivity, () => executeTool(call.name, call.args));
             const toolElapsed = Date.now() - toolStart;
             const resultText = result.text || JSON.stringify(result).substring(0, 500);
 
@@ -2484,6 +2516,7 @@ export class Brain {
       log.error('handleUserMessage threw', serializeErr(err));
       telemetry.trackException(err, { kind: 'task' });
       telemetry.taskEnd('failed', 'exception', 0);
+      void sendAutoReport('task_error');
       const e = err as Error & { code?: string | number };
       let bubble = "Hmm, that didn't work. Try again!";
       if (e?.code === 'MODULE_NOT_FOUND' || /Cannot find module/i.test(e?.message || '')) {
@@ -2497,6 +2530,9 @@ export class Brain {
       this.taskOutcome = 'failed';
       return bubble;
     } finally {
+      this.stopHangWatch?.();
+      this.stopHangWatch = null;
+      this.runningTaskId = null;
       this.isExecuting = false;
       // v0.21 — the free Power pass covers exactly one task (done, error or
       // cancel all land here); clear it and drop the renderer's ⚡ pill.
@@ -3300,6 +3336,40 @@ ${typingLine}`;
       if (text) out.push({ role: c.role, text });
     }
     return out;
+  }
+
+  /**
+   * #58 — the task showed no sign of life for 120 s (a request or tool waiting
+   * on something that never answers). End it where the user can see it, send
+   * the technical report, and if the task cannot unwind by itself, let go of it
+   * so the next message is not refused.
+   */
+  private onTaskHung(task_id: string): void {
+    if (this.runningTaskId !== task_id) return;
+    log.warn('Task.hung', { idle_ms: HANG_IDLE_MS });
+    this.hangFired = true;
+    this.cancelRequested = true;
+    this.turnWaits.abortAll();
+    approvalMod.cancelAllApprovals();
+    byokMod.abortByokRequests();
+    try { abortAllInFlightTools(); } catch (err) {
+      log.warn('abortAllInFlightTools threw on hang (non-fatal)', serializeErr(err));
+    }
+    this.emit('clippy-speak', { text: HUNG_MESSAGE, animate: 'Alert', tint: 'error' });
+    void sendAutoReport('hang');
+    const t = setTimeout(() => {
+      if (!this.isExecuting || this.runningTaskId !== task_id) return; // it unwound by itself
+      log.info('Task.end', { finalText: '(none)', taskCompleted: false, abortReason: 'hung', stepsUsed: null, released: true });
+      telemetry.taskEnd('failed', 'hung', 0);
+      this.taskOutcome = 'failed';
+      this.runningTaskId = null;
+      this.isExecuting = false;
+      setCurrentTaskId(undefined);
+      try { userTakeover.stop(); } catch { /* non-fatal */ }
+      this.emit('working-stop', { outcome: 'failed' });
+      try { taskFollow.end(); } catch { /* non-fatal */ }
+    }, HANG_RELEASE_MS);
+    t.unref?.();
   }
 
   /** v0.21 — the composer's Stop button. Same teardown as a user override
