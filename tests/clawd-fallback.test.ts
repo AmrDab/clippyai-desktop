@@ -238,14 +238,25 @@ describe('lifecycle over stdio', () => {
     expect((await m.callClawdTool('read_screen', {})).text).toBe('(error:CLAWD_FAILED) MCP error -32001: Request timed out');
   });
 
-  it('a failed start disables the fallback', async () => {
+  it('a failed start is tried once more (a slow first start after install), then the fallback is off', async () => {
     withBundle();
     state.failConnect = true;
     const m = await load();
     expect(await m.ensureClawd()).toBe(false);
+    expect(await m.ensureClawd()).toBe(false);
+    expect(state.transports).toHaveLength(2); // one retry
     expect(m.isClawdAvailable()).toBe(false);
     expect(await m.ensureClawd()).toBe(false);
-    expect(state.transports).toHaveLength(1); // not tried again
+    expect(state.transports).toHaveLength(2); // not tried again
+  });
+
+  it('a retry after a slow first start brings the fallback up', async () => {
+    withBundle();
+    state.failConnect = true;
+    const m = await load();
+    expect(await m.ensureClawd()).toBe(false);
+    state.failConnect = false;
+    expect(await m.ensureClawd()).toBe(true);
   });
 
   it('respawns after an unexpected exit, at most 3 times a minute', async () => {

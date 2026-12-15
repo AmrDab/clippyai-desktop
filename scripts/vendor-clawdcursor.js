@@ -22,7 +22,7 @@ const path = require('path');
 
 // The version Clippy's fallback is written against (tool names, arguments,
 // the `mcp` mode). Any other global install is refused, never copied.
-const CLAWDCURSOR_VERSION = '2.4.0';
+const CLAWDCURSOR_VERSION = '2.5.0';
 
 const SRC = path.resolve(process.env.APPDATA || '', 'npm', 'node_modules', 'clawdcursor');
 const DEST = path.resolve(__dirname, '..', 'vendor', 'clawdcursor');

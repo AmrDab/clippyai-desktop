@@ -229,6 +229,7 @@ export function clawdSpawn(
  * resolved either way.
  */
 let starting: Promise<void> | null = null;
+let startFailures = 0;
 export async function ensureClawd(): Promise<boolean> {
   if (client) return true;
   if (disabled) return false;
@@ -266,8 +267,11 @@ async function startClawd(): Promise<void> {
   try {
     await c.connect(transport, { timeout: READY_TIMEOUT_MS });
   } catch (err) {
-    disabled = true;
-    log.warn('clawdcursor failed to start — Tier 5 disabled', { source: src.kind, err: serializeErr(err), stderr: stderrTail.slice(-500) });
+    // The first start after install can pass the limit while antivirus scans the
+    // new files (24 s once, 4-5 s after). One more try on the next call, then off.
+    startFailures++;
+    if (startFailures >= 2) disabled = true;
+    log.warn(`clawdcursor failed to start — ${disabled ? 'Tier 5 disabled' : 'will retry on the next call'}`, { source: src.kind, err: serializeErr(err), stderr: stderrTail.slice(-500) });
     await c.close().catch(() => { /* never connected */ });
     return;
   }

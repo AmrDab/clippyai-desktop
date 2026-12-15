@@ -87,7 +87,7 @@ describe('strip rules', () => {
 
 describe('launcher', () => {
   it('pins the version Clippy is written against', () => {
-    expect(vendor.CLAWDCURSOR_VERSION).toBe('2.4.0');
+    expect(vendor.CLAWDCURSOR_VERSION).toBe('2.5.0');
   });
 
   it('hands the CLI its own path and arguments, without ELECTRON_RUN_AS_NODE', () => {
