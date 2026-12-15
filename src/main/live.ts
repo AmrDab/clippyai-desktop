@@ -48,6 +48,9 @@ let lastStepAt = 0;
 
 export function isLiveActive(): boolean { return active; }
 
+/** Power and Max have Live mode; on those plans the voice key starts it. */
+export function canUseLive(): boolean { return LIVE_PLANS.has(getPlan()); }
+
 function toPage(channel: string, payload?: unknown): void {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
@@ -70,7 +73,7 @@ function commentary(delegationId: string, content: string): void {
 
 export function startLive(): void {
   if (active || !win || win.isDestroyed()) return;
-  if (!LIVE_PLANS.has(getPlan())) {
+  if (!canUseLive()) {
     say("Live mode is a Power feature: you talk, I do it while we chat. Want to unlock it?", 'GetAttention');
     return;
   }
@@ -81,7 +84,7 @@ export function startLive(): void {
   lastSpeechAt = Date.now();
   log.info('Live.start');
   toPage('live-control', { action: 'start' });
-  say("I'm listening. Just talk to me, and interrupt me any time.", 'GetAttention');
+  say("Live mode is on: just talk, I'll hear when you're done. Press the voice key again to stop.", 'GetAttention');
   armIdle();
 }
 
@@ -127,7 +130,7 @@ async function reportUsage(sessionId: string | undefined, seconds: number): Prom
 async function onDelegation(id: string): Promise<void> {
   const text = taskFromTranscript(heard);
   heard = '';
-  log.info('Live.delegation', { id, text: text.slice(0, 200) });
+  log.info('Live.delegation', { id, ...words(text) });
   if (!text) { commentary(id, "I didn't catch that."); return; }
 
   // A spoken answer to the card this task raised. `heard` was cleared when the
@@ -196,7 +199,12 @@ function onApproval(e: approvalMod.ApprovalEvent): void {
   }
 }
 
-type LiveEvent = { type?: string; delta?: string; delegation?: { id?: string }; usage?: { seconds?: number }; session?: { id?: string }; reason?: string; error?: unknown };
+/** What was heard or said goes in the log only on dev runs; shipped logs (sent with "Report a problem") get the length. */
+function words(text: string): Record<string, unknown> {
+  return app.isPackaged ? { chars: text.length } : { text: text.slice(-300) };
+}
+
+type LiveEvent = { text?: string; type?: string; delta?: string; delegation?: { id?: string }; usage?: { seconds?: number }; session?: { id?: string }; reason?: string; error?: unknown };
 
 export function initLive(brainRef: Brain, mainWindow: BrowserWindow): void {
   if (brain) return;
@@ -242,9 +250,21 @@ export function initLive(brainRef: Brain, mainWindow: BrowserWindow): void {
   ipcMain.on('live-event', (event, ev: LiveEvent) => {
     if (event.sender !== mainWindow.webContents || !ev || typeof ev.type !== 'string') return;
     switch (ev.type) {
+      case 'session.started':
+      case 'session.paused':
+      case 'session.resumed':
+        log.info('Live.' + ev.type.slice('session.'.length));
+        break;
       case 'session.input_transcript.delta':
+        if (!heard) log.info('Live.heard_start');
         heard += ev.delta ?? '';
+        if (/[.?!]\s*$/.test(heard)) log.info('Live.heard', words(heard));
         lastSpeechAt = Date.now();
+        break;
+      case 'voice.said':
+        log.info('Live.said', words(ev.text ?? ''));
+        // Also in the bubble: the speakers may be muted.
+        if (ev.text?.trim()) toPage('clippy-speak', { text: ev.text.trim(), animate: 'Explain' });
         break;
       case 'session.delegation.created':
         if (ev.delegation?.id) void onDelegation(ev.delegation.id);

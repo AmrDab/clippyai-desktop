@@ -5,12 +5,16 @@
  */
 
 /** Events main acts on; the rest stay in the page. */
+import { NoiseGate } from './noise-gate';
+
 const FORWARD = new Set([
   'session.started',
   'session.input_transcript.delta',
   'session.delegation.created',
   'session.usage.updated',
   'session.closed',
+  'session.paused',
+  'session.resumed',
   'error',
 ]);
 
@@ -23,25 +27,37 @@ export class LiveClient {
   /** Clippy's voice is talking (from output transcript deltas); drives the sprite. */
   onSpeaking: (speaking: boolean) => void = () => {};
   private speakingTimer: number | undefined;
+  private spoke = false;
+  private ctx: AudioContext | null = null;
+  private gate: NoiseGate | null = null;
+  private gateTimer: number | undefined;
+  private said = '';
 
   async start(): Promise<void> {
     if (this.active) return;
     this.active = true;
+    this.spoke = false;
     try {
+      // No automatic gain: it turns a quiet room's hiss up between words.
       this.mic = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
       });
+      const sendTrack = this.gated(this.mic);
       const pc = new RTCPeerConnection();
       this.pc = pc;
       this.audio = new Audio();
       this.audio.autoplay = true;
-      pc.ontrack = (e) => { if (this.audio) this.audio.srcObject = e.streams[0]; };
+      pc.ontrack = (e) => {
+        if (!this.audio) return;
+        this.audio.srcObject = e.streams[0];
+        this.audio.play().catch((err) => window.clippy.log?.('WARN', 'Live', 'voice playback blocked', { err: String(err) }));
+      };
       pc.onconnectionstatechange = () => {
         if (this.active && (pc.connectionState === 'failed' || pc.connectionState === 'disconnected')) {
           window.clippy.liveEvent?.({ type: 'connection.failed' });
         }
       };
-      this.mic.getTracks().forEach((t) => pc.addTrack(t, this.mic!));
+      pc.addTrack(sendTrack, new MediaStream([sendTrack]));
       const dc = pc.createDataChannel('oai-events');
       this.dc = dc;
       dc.onmessage = (m) => this.onMessage(m.data);
@@ -51,6 +67,7 @@ export class LiveClient {
       const answer = await window.clippy.liveOffer!(pc.localDescription!.sdp);
       if (!answer?.sdp || !this.active) { this.teardown(); return; }
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+      this.logMic();
     } catch (err) {
       window.clippy.log?.('WARN', 'Live', 'start failed', { err: String(err) });
       window.clippy.liveEvent?.({ type: 'connection.failed' });
@@ -74,12 +91,62 @@ export class LiveClient {
     let ev: { type?: string };
     try { ev = JSON.parse(data); } catch { return; }
     if (ev.type === 'session.output_transcript.delta') {
+      if (!this.spoke) { this.spoke = true; window.clippy.log?.('INFO', 'Live', 'voice.first_words'); }
+      this.said += (ev as { delta?: string }).delta ?? '';
       this.onSpeaking(true);
       window.clearTimeout(this.speakingTimer);
-      this.speakingTimer = window.setTimeout(() => this.onSpeaking(false), 900);
+      this.speakingTimer = window.setTimeout(() => {
+        this.onSpeaking(false);
+        window.clippy.liveEvent?.({ type: 'voice.said', text: this.said.slice(0, 300) });
+        this.said = '';
+      }, 900);
       return;
     }
     if (ev.type && FORWARD.has(ev.type)) window.clippy.liveEvent?.(ev);
+  }
+
+  /**
+   * The mic through the noise gate: true silence goes out between words, so the
+   * voice service knows when the user has stopped talking.
+   */
+  private gated(mic: MediaStream): MediaStreamTrack {
+    const ctx = new AudioContext();
+    this.ctx = ctx;
+    const src = ctx.createMediaStreamSource(mic);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    const out = ctx.createMediaStreamDestination();
+    src.connect(analyser);
+    src.connect(gain).connect(out);
+    const gate = new NoiseGate();
+    this.gate = gate;
+    const buf = new Float32Array(analyser.fftSize);
+    this.gateTimer = window.setInterval(() => {
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (const v of buf) sum += v * v;
+      const open = gate.update(Math.sqrt(sum / buf.length), performance.now());
+      gain.gain.setTargetAtTime(open ? 1 : 0, ctx.currentTime, 0.015);
+    }, 50);
+    return out.stream.getAudioTracks()[0];
+  }
+
+  /** Which mic Live mode uses and whether audio leaves the PC (first 30 s): 'Live heard nothing' is otherwise invisible. */
+  private logMic(): void {
+    const track = this.mic?.getAudioTracks()[0];
+    window.clippy.log?.('INFO', 'Live', 'mic', { label: track?.label, muted: track?.muted, state: track?.readyState, settings: track?.getSettings() });
+    let n = 0;
+    const tick = window.setInterval(async () => {
+      if (!this.pc || ++n > 6) { window.clearInterval(tick); return; }
+      let bytesSent = 0; let level: number | undefined;
+      (await this.pc.getStats()).forEach((r) => {
+        if (r.type === 'outbound-rtp' && r.kind === 'audio') bytesSent = r.bytesSent;
+        if (r.type === 'media-source' && r.kind === 'audio') level = r.audioLevel;
+      });
+      window.clippy.log?.('INFO', 'Live', 'mic.stats', { bytesSent, level, floor: this.gate?.floor, open: this.gate?.open, conn: this.pc.connectionState });
+    }, 5000);
   }
 
   private iceGathered(pc: RTCPeerConnection): Promise<void> {
@@ -94,6 +161,10 @@ export class LiveClient {
   private teardown(): void {
     this.active = false;
     this.onSpeaking(false);
+    window.clearInterval(this.gateTimer);
+    void this.ctx?.close().catch(() => {});
+    this.ctx = null;
+    this.gate = null;
     this.mic?.getTracks().forEach((t) => t.stop());
     this.mic = null;
     try { this.dc?.close(); } catch { /* closed */ }

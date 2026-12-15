@@ -71,11 +71,10 @@ export function setupTray(win: BrowserWindow, brain: Brain): Tray {
       },
       { type: 'separator' },
       {
-        // Live mode (Power): talk while Clippy works. Ctrl+Alt+Space.
+        // Live mode (Power): talk while Clippy works. On Power the voice key toggles it too.
         label: 'Live mode (talk while I work)',
         type: 'checkbox' as const,
         checked: isLiveActive(),
-        accelerator: 'Ctrl+Alt+Space',
         click: () => { toggleLive(); updateMenu(); },
       },
       {
