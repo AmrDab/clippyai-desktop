@@ -1,28 +1,29 @@
 /**
  * Support bundle assembly for the "Report issue" flow.
  *
- * v0.11.28 — replaces the old single-string log upload. The bundle now
- * stitches together:
- *   1) System fingerprint (OS, version, monitors, DPI, electron version)
- *   2) Boot log (last 4KB) — pre-whenReady crash diagnostics
+ * v0.11.28 — replaces the old single-string log upload.
+ * Reports v2 — section order (assembleBundle in bundle-trim.ts):
+ *   1) Summary — conversation, last task, plan, settings, windows
+ *   2) System fingerprint (OS, version, monitors, DPI, electron version)
  *   3) Task slice — last user request's log lines, isolated by task_id
- *      so an engineer can read just the failing flow without scrolling
- *      through unrelated proactive ticks
- *   4) Full clippy.log content (PII-scrubbed)
- *   5) Crash dump filenames (not the dumps themselves)
+ *   4) clippy.log, last 30 minutes in full
+ *   5) clippy.log, older lines (the oldest are trimmed first)
+ *   6) Boot log (last 4KB) — pre-whenReady crash diagnostics
+ *   7) Crash dump filenames (not the dumps themselves)
  *
  * All sections are PII-scrubbed before assembly. Output is capped to
- * 50000 chars to fit the /report KV value limit.
+ * 400000 chars (the /report KV limit); only old log lines give way.
  */
 import { app, screen } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { scrubPII } from './logger';
+import { assembleBundle } from './bundle-trim';
+import { stripFreeText, type ReportSummary } from './report-summary';
 
-const MAX_BUNDLE_CHARS = 50000;
 const BOOT_LOG_TAIL = 4000;
-const TASK_SLICE_MAX_LINES = 200;
+const TASK_SLICE_MAX_LINES = 400;
 
 interface SystemInfo {
   app_version: string;
@@ -85,7 +86,8 @@ function listCrashDumps(): string[] {
  * Pull the lines belonging to the most recent task_id from the log content.
  * Each line is JSONL with an optional `task_id` field. Taking the last
  * non-empty task_id and grabbing its lines isolates the failing turn for
- * the engineer reviewing the bundle.
+ * the engineer reviewing the bundle. Reports v2: the NEWEST 400 lines of
+ * that task are kept (it used to be the first 200).
  */
 function extractLastTaskSlice(content: string): { task_id: string | null; slice: string } {
   const lines = content.split('\n');
@@ -104,7 +106,6 @@ function extractLastTaskSlice(content: string): { task_id: string | null; slice:
   }
   if (!lastTaskId) return { task_id: null, slice: '(no task_id seen — older log format or no recent task)' };
 
-  // Now collect all lines with that task_id (forward pass)
   const sliceLines: string[] = [];
   for (const line of lines) {
     if (!line) continue;
@@ -112,51 +113,38 @@ function extractLastTaskSlice(content: string): { task_id: string | null; slice:
       const obj = JSON.parse(line);
       if (obj.task_id === lastTaskId) sliceLines.push(line);
     } catch { /* skip non-JSON */ }
-    if (sliceLines.length >= TASK_SLICE_MAX_LINES) break;
   }
-  return { task_id: lastTaskId, slice: sliceLines.join('\n') };
+  return { task_id: lastTaskId, slice: sliceLines.slice(-TASK_SLICE_MAX_LINES).join('\n') };
 }
 
-export function buildBundle(content: string): { logs: string; manifest: Record<string, unknown> } {
+/**
+ * @param content  the raw clippy.log text
+ * @param summary  the Reports v2 summary object (leave out for a bare bundle)
+ * @param auto     automatic report: every free-text field is stripped from the log first
+ */
+export function buildBundle(
+  content: string,
+  summary?: ReportSummary,
+  auto = false,
+): { logs: string; manifest: Record<string, unknown> } {
   const sys = collectSystemInfo();
   const boot = readBootLog();
   const dumps = listCrashDumps();
-  const { task_id, slice } = extractLastTaskSlice(content);
+  const log = auto ? stripFreeText(content) : content;
+  const { task_id, slice } = extractLastTaskSlice(log);
 
-  const sections: string[] = [];
-
-  sections.push('=== system info ===');
-  sections.push(JSON.stringify(sys, null, 2));
-
-  sections.push('\n=== last task slice ===');
-  sections.push(`task_id: ${task_id || '(none)'}`);
-  sections.push(slice);
-
-  if (boot) {
-    sections.push('\n=== boot.log (last 4KB) ===');
-    sections.push(boot);
-  }
-
-  sections.push('\n=== clippy.log ===');
-  sections.push(content);
-
-  if (dumps.length > 0) {
-    sections.push('\n=== crash dumps on disk ===');
-    sections.push(dumps.join('\n'));
-  }
-
-  // Scrub PII across the assembled bundle (boot.log + system info added
-  // fresh paths/usernames that the per-line scrub at writeLog never saw).
-  let bundle = sections.join('\n');
-  bundle = scrubPII(bundle);
-
-  // Cap to /report endpoint limit (50KB stored, server clips at 50000 chars)
-  if (bundle.length > MAX_BUNDLE_CHARS) {
-    const head = bundle.substring(0, MAX_BUNDLE_CHARS - 100);
-    bundle = `${head}\n\n[truncated to ${MAX_BUNDLE_CHARS} chars]`;
-  }
+  const { bundle, trimmedOlderChars } = assembleBundle({
+    summaryJson: summary ? JSON.stringify(summary, null, 2) : '(none)',
+    systemJson: JSON.stringify(sys, null, 2),
+    taskId: task_id,
+    taskSlice: slice,
+    logContent: log,
+    boot,
+    crashDumps: dumps,
+  }, Date.now(), scrubPII);
 
   const manifest: Record<string, unknown> = {
+    schema: 2,
     schema_version: 1,
     created_at: new Date().toISOString(),
     app_version: sys.app_version,
@@ -164,6 +152,7 @@ export function buildBundle(content: string): { logs: string; manifest: Record<s
     has_boot_log: !!boot,
     crash_dump_count: dumps.length,
     bundle_chars: bundle.length,
+    trimmed_older_chars: trimmedOlderChars,
   };
 
   return { logs: bundle, manifest };

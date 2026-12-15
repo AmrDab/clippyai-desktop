@@ -427,8 +427,8 @@ contextBridge.exposeInMainWorld('clippy', {
   // Log viewer
   readLogFile: () => ipcRenderer.invoke('read-log-file'),
   clearLogFile: () => ipcRenderer.invoke('clear-log-file'),
-  reportLogs: (content: string, description?: string) =>
-    ipcRenderer.invoke('report-logs', content, description ?? ''),
+  reportLogs: (input: { trying: string; happened: string; screenshot: boolean }) =>
+    ipcRenderer.invoke('report-logs', input),
 
   // Launch-on-startup (wired in settings)
   getLaunchOnStartup: () => ipcRenderer.invoke('get-launch-on-startup'),
