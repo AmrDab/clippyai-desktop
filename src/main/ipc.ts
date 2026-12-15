@@ -62,7 +62,7 @@ import * as profileMod from './profile';
 // v0.20.0-alpha.12 — static import for window-follow (NOT lazy require)
 // to keep Rollup from tree-shaking it. See memory: feedback-clippy-bundle-anchors.
 import * as windowFollowMod from './window-follow';
-import { noteOnboardingStep, setClickThrough, createSettingsWindow, createOnboardingWindow, getOnboardingWindow, getSettingsWindow, createLogWindow, hideWritingBadge, takeRecovered } from './window';
+import { noteOnboardingStep, setClickThrough, createSettingsWindow, createOnboardingWindow, getOnboardingWindow, getSettingsWindow, getLogWindow, createLogWindow, hideWritingBadge, takeRecovered } from './window';
 import { senderIsWindow } from './ipc-guard';
 import { takeWhatsNew, claimFirstRunScript, claimNamePrompt } from './whats-new';
 import { wakeScript } from './first-run';
@@ -1186,6 +1186,11 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
   });
 
   ipcMain.handle('report-logs', async (event, input: Partial<UserReportInput> & { screenshot?: boolean }) => {
+    // Only the Logs window's dialog may send a report (and so request a screenshot).
+    if (!senderIsWindow(event, getLogWindow())) {
+      log.warn('report-logs refused: sender is not the Logs window');
+      return false;
+    }
     try {
       const trying = typeof input?.trying === 'string' ? input.trying : '';
       const happened = typeof input?.happened === 'string' ? input.happened : '';

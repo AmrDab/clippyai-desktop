@@ -11,6 +11,8 @@ import { autoReportAllowed, recentSends, isReportableTurnError, AUTO_MIN_GAP_MS,
 import { startTaskWatchdog, withHeartbeat } from '../src/main/task-watchdog';
 import { newRequestId, withRequestId, REQUEST_ID_HEADER } from '../src/main/turn-request-id';
 import { scrubPII } from '../src/main/logger';
+import { TaskSlot, TaskSuperseded, assertLive } from '../src/main/task-guard';
+import { senderIsWindow } from '../src/main/ipc-guard';
 
 const NOW = Date.parse('2026-12-14T12:00:00.000Z');
 const at = (minAgo: number): string => new Date(NOW - minAgo * 60_000).toISOString();
@@ -197,10 +199,63 @@ describe('stripFreeText (automatic reports)', () => {
     expect(out).toContain('"provider":"deepseek"');
     expect(out).toContain('read_screen');
     expect(out).toContain('"tool":"list_files"');
-    expect(out).toContain('upstream 502');
+    expect(out).toContain('"error":"ai_error"');
     expect(out).toContain('"abortReason":"hung"');
-    expect(out).toContain('"keep":1');
-    expect(out).toContain('"length":14');
+    expect(out).not.toContain('upstream 502'); // detail is free text
+  });
+});
+
+// A resume-like sentence planted in every field a log line or summary could carry it.
+const SECRET = 'Jane Doe resume: 14 years at Acme Corp, jane@example.com';
+describe('automatic reports are an allowlist', () => {
+  const T = 'task-9';
+  const planted = [
+    line(5, 'User.message', { text: SECRET, length: 50 }, T),
+    line(4, 'Turn.error', {
+      step: 1, error: SECRET, detail: SECRET, message: SECRET, url: `https://x.test/${SECRET}`, path: `C:/${SECRET}`,
+      title: SECRET, stderr: SECRET, stack: `Error: ${SECRET}\n at f`, query: SECRET, elapsed_ms: 7, request_id: 'rid-1', provider: 'deepseek',
+      extra: { nested: SECRET }, newField: SECRET,
+    }, T),
+    line(3, 'Tool.error', { step: 2, tool: 'read_file', error: SECRET, elapsed_ms: 3 }, T),
+    line(3, 'Task.start', { activeProcessAtStart: SECRET, screenSource: 'window', historyMessages: 4 }, T),
+    JSON.stringify({ ts: at(2), level: 'WARN', component: 'PsHost', msg: `ps-host said ${SECRET}`, task_id: T }),
+    line(2, 'Turn.error', { step: 3, error: 'timeout', request_id: 'rid-2' }, T),
+  ].join('\n');
+
+  it('leaves no trace of the planted text in the stripped log or the auto bundle', () => {
+    const out = stripFreeText(planted);
+    for (const bit of ['Jane', 'resume', 'Acme', 'example.com', 'x.test', 'C:/', 'at f']) expect(out).not.toContain(bit);
+    expect(out).toContain('"request_id":"rid-1"');
+    expect(out).toContain('"elapsed_ms":7');
+    expect(out).toContain('"error":"timeout"'); // a code survives
+    const { bundle } = assembleBundle({
+      summaryJson: JSON.stringify(buildSummary(planted, STATE, NOW, true)), systemJson: '{}', taskId: T,
+      taskSlice: stripFreeText(planted), logContent: out, boot: '', crashDumps: [],
+    }, NOW, (x) => x);
+    expect(bundle).not.toContain('Jane');
+    expect(bundle).not.toContain('resume');
+  });
+
+  it('keeps only code-shaped strings in the auto summary (step errors, foreground, ids)', () => {
+    const s = buildSummary(planted, STATE, NOW, true);
+    const json = JSON.stringify(s);
+    for (const bit of ['Jane', 'resume', 'Acme', 'example.com']) expect(json).not.toContain(bit);
+    const steps = s.last_task!.steps;
+    expect(steps.find((x) => x.request_id === 'rid-2')!.error).toBe('timeout');
+    expect(steps.find((x) => x.request_id === 'rid-1')!.error).toBeUndefined();
+    expect(steps.find((x) => x.tool === 'read_file')!.error).toBeUndefined();
+    expect(s.windows.foreground).toBeNull();
+    expect(s.request_ids).toEqual(['rid-1', 'rid-2']);
+  });
+
+  it('a manual summary is unchanged: it still carries messages and error text', () => {
+    const m = JSON.stringify(buildSummary(planted, STATE, NOW));
+    expect(m).toContain('Jane Doe');
+  });
+
+  it('drops a non-code message name but keeps the line shape', () => {
+    const out = stripFreeText(JSON.stringify({ ts: at(1), level: 'INFO', component: 'X', msg: 'has spaces and text', data: { step: 1 } }));
+    expect(JSON.parse(out)).toMatchObject({ msg: 'other', data: { step: 1 } });
   });
 });
 
@@ -339,5 +394,97 @@ describe('request id', () => {
     expect(src).toMatch(/resolveTurn\(withRequestId\(r, requestId\)\)/);
     expect(src).toMatch(/log\.info\('Turn\.error', \{[^}]*request_id: resp\.request_id/);
     expect(src).toMatch(/log\.info\('Turn\.ok', \{[^}]*request_id: okResp\.request_id/s);
+  });
+});
+
+describe('report-logs only from the Logs window', () => {
+  const logs = { webContents: { id: 1 } };
+  it('senderIsWindow accepts only the Logs window\'s own page', () => {
+    expect(senderIsWindow({ sender: logs.webContents }, logs)).toBe(true);
+    expect(senderIsWindow({ sender: { id: 2 } }, logs)).toBe(false);
+    expect(senderIsWindow({ sender: logs.webContents }, null)).toBe(false);
+  });
+  it('ipc.ts gates the handler on getLogWindow() before doing anything', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../src/main/ipc.ts'), 'utf-8');
+    const h = src.slice(src.indexOf("ipcMain.handle('report-logs'"));
+    const gate = h.indexOf('senderIsWindow(event, getLogWindow())');
+    expect(gate).toBeGreaterThan(0);
+    expect(gate).toBeLessThan(h.indexOf('captureScreenshot('));
+    expect(h.slice(gate, gate + 200)).toContain('return false');
+  });
+});
+
+describe('a released task never acts again', () => {
+  // The loop shape of handleUserMessage: a checkpoint before each turn, before each tool, after each await, before speaking.
+  async function runTask(token: ReturnType<TaskSlot['begin']>, tools: Array<() => Promise<void>>, fx: { tool: () => void; speak: () => void; history: () => void }) {
+    try {
+      for (const t of tools) {
+        assertLive(token);
+        fx.tool();
+        await t();
+        assertLive(token);
+      }
+      assertLive(token);
+      fx.speak();
+      fx.history();
+    } catch (e) {
+      if (e instanceof TaskSuperseded) return 'superseded';
+      throw e;
+    }
+    return 'done';
+  }
+
+  it('does not call another tool, speak or push history after being released while a new task runs', async () => {
+    const slot = new TaskSlot();
+    const fx = { tool: vi.fn(), speak: vi.fn(), history: vi.fn() };
+    let unstick: () => void = () => {};
+    const stuck = new Promise<void>((r) => { unstick = r; });
+    const old = slot.begin('old', () => () => {});
+    const oldRun = runTask(old, [() => stuck, async () => {}], fx);
+    await Promise.resolve();
+    expect(fx.tool).toHaveBeenCalledTimes(1);
+
+    expect(slot.release('old')).toBe(true); // forced release (onTaskHung)
+    slot.begin('new', () => () => {});      // the next message starts a task (cancelRequested would be reset here)
+    unstick();                              // the old, stuck await finally resolves
+    expect(await oldRun).toBe('superseded');
+    expect(fx.tool).toHaveBeenCalledTimes(1);
+    expect(fx.speak).not.toHaveBeenCalled();
+    expect(fx.history).not.toHaveBeenCalled();
+  });
+
+  it('beginning a new task also cancels a task that was never released', () => {
+    const slot = new TaskSlot();
+    const a = slot.begin('a', () => () => {});
+    slot.begin('b', () => () => {});
+    expect(() => assertLive(a)).toThrow(TaskSuperseded);
+  });
+
+  it('the old task\'s finally leaves the new task\'s slot, running id and hang watch intact', () => {
+    const slot = new TaskSlot();
+    const stopOld = vi.fn();
+    const stopNew = vi.fn();
+    slot.begin('old', () => stopOld);
+    expect(slot.release('old')).toBe(true);
+    expect(stopOld).toHaveBeenCalledTimes(1);
+    const fresh = slot.begin('new', () => stopNew);
+
+    expect(slot.finish('old')).toBe(false); // old finally{}: not the owner, tears nothing down
+    expect(slot.release('old')).toBe(false);
+    expect(slot.runningTaskId).toBe('new');
+    expect(stopNew).not.toHaveBeenCalled();
+    expect(() => assertLive(fresh)).not.toThrow();
+
+    expect(slot.finish('new')).toBe(true);
+    expect(stopNew).toHaveBeenCalledTimes(1);
+    expect(slot.runningTaskId).toBeNull();
+  });
+
+  it('brain.ts has the checkpoints and only tears down shared state for the owning task', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../src/main/brain.ts'), 'utf-8');
+    expect((src.match(/assertLive\(taskToken\)/g) ?? []).length).toBeGreaterThanOrEqual(5);
+    expect(src).toMatch(/if \(this\.taskSlot\.finish\(task_id\)\) await this\.teardownTask\(text\)/);
+    expect(src).toMatch(/err instanceof TaskSuperseded\) \{ log\.info\('Task\.superseded'/);
+    expect(src).toMatch(/if \(err instanceof TaskSuperseded\) throw err;/);
   });
 });

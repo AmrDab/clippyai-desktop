@@ -172,38 +172,80 @@ export function buildSummary(content: string, state: AppState, nowMs: number, au
     request_ids: (lastTask?.steps ?? []).map((s) => s.request_id).filter((id): id is string => !!id),
   };
   if (!auto) summary.conversation = buildConversation(lines);
-  return summary;
+  if (!auto) return summary;
+  const safe = codesOnly(summary) as ReportSummary;
+  if (safe.windows.foreground && !safe.windows.foreground.process) safe.windows.foreground = null; // its process name was free text
+  return safe;
 }
 
-// ── Automatic reports: no free text (§5) ────────────────────────────
+// ── Automatic reports: an allowlist, not a denylist (§5) ─────────────
+// Only known structural keys survive, and a string survives only if it looks
+// like a code or an id. Anything else (a sentence, a path, a URL, a title, an
+// error message, a stack) is dropped, whatever key it sits under.
 
-// Keys whose values can carry what the user said, what Clippy said, or what was on screen.
-const FREE_TEXT_KEYS = new Set([
-  'text', 'finalText', 'text_preview', 'description', 'output', 'args',
-  'newMessage', 'rawPreview', 'claimed', 'preview', 'message_text', 'prompt',
+/** An enum, id or code: no spaces, no free text. */
+export const CODE_RE = /^[A-Za-z0-9_.:\-]{1,64}$/;
+
+const LINE_KEYS = new Set(['ts', 'level', 'component', 'msg', 'task_id', 'source']);
+const DATA_KEYS = new Set([
+  'step', 'tool', 'elapsed_ms', 'ms', 'request_id', 'provider', 'model', 'finish_reason', 'status', 'class',
+  'verdict', 'outcome', 'abortReason', 'taskCompleted', 'stepsUsed', 'successfulActionCount', 'tokens_used',
+  'tokens_remaining', 'plan', 'screenSource', 'hasScreenContext', 'screenContextLen', 'historyMessages',
+  'idle_ms', 'reason', 'platform', 'version',
+  // a coarse code only: kept when it matches CODE_RE (Turn.error's `error` is one)
+  'error', 'tool_calls', 'timeoutMs', 'released',
 ]);
 
-function stripValue(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(stripValue);
-  if (v && typeof v === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
-      if (FREE_TEXT_KEYS.has(k)) continue;
-      out[k] = stripValue(val);
-    }
-    return out;
-  }
-  return v;
+/** A value that may stay in an automatic report, or undefined. */
+function keepValue(v: unknown): unknown {
+  if (typeof v === 'string') return CODE_RE.test(v) ? v : undefined;
+  if (typeof v === 'number' || typeof v === 'boolean' || v === null) return v;
+  if (Array.isArray(v)) return v.map(keepValue).filter((x) => x !== undefined && x !== null);
+  return undefined; // objects are structure we have not vetted
 }
 
-/** The log with every free-text field removed. Lines that are not JSON are dropped: nothing says what they hold. */
+function stripLine(o: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of LINE_KEYS) {
+    if (k === 'msg' && typeof o.msg === 'string') { out.msg = CODE_RE.test(o.msg) ? o.msg : 'other'; continue; }
+    const v = keepValue(o[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  if (o.data && typeof o.data === 'object' && !Array.isArray(o.data)) {
+    const data: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(o.data as Record<string, unknown>)) {
+      if (!DATA_KEYS.has(k)) continue;
+      const v = keepValue(val);
+      if (v !== undefined) data[k] = v;
+    }
+    if (Object.keys(data).length > 0) out.data = data;
+  }
+  return out;
+}
+
+/** The log reduced to the allowlist. Lines that are not JSON are dropped: nothing says what they hold. */
 export function stripFreeText(content: string): string {
   const out: string[] = [];
   for (const raw of content.split('\n')) {
     if (!raw.startsWith('{')) continue;
-    try { out.push(JSON.stringify(stripValue(JSON.parse(raw)))); } catch { /* drop */ }
+    try { out.push(JSON.stringify(stripLine(JSON.parse(raw)))); } catch { /* drop */ }
   }
   return out.join('\n');
+}
+
+/** Every string in an automatic summary must be a code; the others are removed (keys and array items). */
+function codesOnly<T>(v: T): T | undefined {
+  if (typeof v === 'string') return (CODE_RE.test(v) ? v : undefined) as T | undefined;
+  if (Array.isArray(v)) return v.map(codesOnly).filter((x) => x !== undefined) as unknown as T;
+  if (v && typeof v === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      const c = codesOnly(val);
+      if (c !== undefined) out[k] = c;
+    }
+    return out as T;
+  }
+  return v;
 }
 
 /** `scrub` applied to every string in the summary (the copy sent as JSON is scrubbed like the log). */

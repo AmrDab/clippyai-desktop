@@ -80,6 +80,7 @@ import * as telemetry from './telemetry';
 import Store from 'electron-store';
 import { devVersionHeaders } from './dev-version';
 import { createLogger, serializeErr, setCurrentTaskId, redactArgs, resultForLog, getLastTaskActivityAt, noteTaskActivity } from './logger';
+import { TaskSlot, TaskSuperseded, assertLive } from './task-guard';
 import { startTaskWatchdog, withHeartbeat, HANG_IDLE_MS } from './task-watchdog';
 import { sendAutoReport } from './auto-report';
 import { isReportableTurnError } from './auto-report-caps';
@@ -846,9 +847,9 @@ export class Brain {
   // every new execution.
   private cancelRequested = false;
   // Reports v2 / #58 — a task with no sign of life for 120 s is ended visibly (task-watchdog.ts).
-  private stopHangWatch: (() => void) | null = null;
   private hangFired = false;
-  private runningTaskId: string | null = null;
+  // Who owns the agent loop; a released task is cancelled for good (task-guard.ts).
+  private taskSlot = new TaskSlot();
   /** In-flight /v1/turn requests and retry waits: a cancel aborts them at once (turn-abort.ts). */
   private readonly turnWaits = new AbortRegistry();
   /** v0.18.1 — populated when cancellation is fired by user-takeover. */
@@ -1426,14 +1427,12 @@ export class Brain {
     this.stopRequested = false;
     this.cancelReason = null;
     this.hangFired = false;
-    this.runningTaskId = task_id;
     const taskStartedAt = Date.now();
-    this.stopHangWatch?.();
-    this.stopHangWatch = startTaskWatchdog({
+    const taskToken = this.taskSlot.begin(task_id, () => startTaskWatchdog({
       lastActivity: () => Math.max(taskStartedAt, getLastTaskActivityAt()),
       waitingOnUser: () => approvalMod.hasPendingApproval(),
       onHang: () => this.onTaskHung(task_id),
-    });
+    }));
     // v0.21 — remember the request so the free Power pass can re-run it.
     // A bare "yes" to Clippy's Power offer keeps the request it was about.
     if (!(this.lastUserRequest && isBareConsent(text))) this.lastUserRequest = text;
@@ -1639,6 +1638,7 @@ export class Brain {
 
       for (let step = 0; step < MAX_STEPS; step++) {
         lastStep = step + 1;
+        assertLive(taskToken); // released after a hang: never acts again
 
         // Cancel-requested abort. Two callers set this:
         //  - handleUserMessage when a newer user message arrives (override)
@@ -1713,6 +1713,7 @@ export class Brain {
         // request; whatever came back — an error or an answer that crossed
         // the cancel — is not spoken or acted on. The cancel check at the top
         // of the loop ends the task.
+        assertLive(taskToken);
         if (this.cancelRequested) { dropLive(); continue; }
 
         // A light turn that needs the computer (it called use_computer): none
@@ -1985,6 +1986,7 @@ export class Brain {
           // here, push a synthetic "cancelled" functionResponse so the
           // model's tool-call schema stays consistent if we re-enter,
           // and break out.
+          assertLive(taskToken);
           if (this.cancelRequested) {
             log.info('Tool.cancelled before exec', { tool: call.name, mode: this.mode });
             responseParts.push({
@@ -2136,6 +2138,7 @@ export class Brain {
 
           try {
             const result = await withHeartbeat(noteTaskActivity, () => executeTool(call.name, call.args, { viaModel: true }));
+            assertLive(taskToken);
             const toolElapsed = Date.now() - toolStart;
             const resultText = result.text || JSON.stringify(result).substring(0, 500);
 
@@ -2192,7 +2195,7 @@ export class Brain {
             if (shouldVerifyAfter(call.name, toolErrored)) {
               try {
                 // The model's own read: with hands on it is clawdcursor's (same element names as its other reads).
-                const screen = await executeTool('read_screen', {}, { viaModel: true });
+                const screen = await withHeartbeat(noteTaskActivity, () => executeTool('read_screen', {}, { viaModel: true }));
                 if (screen.text && !screen.text.startsWith('(error:HANDS_')) screenAfter = truncateResult(screen.text, ACTION_RESULT_BUDGET);
               } catch {
                 /* best effort */
@@ -2345,6 +2348,7 @@ export class Brain {
               log.warn('audit log append failed (non-fatal)', { err: serializeErr(err) });
             }
           } catch (err) {
+            if (err instanceof TaskSuperseded) throw err; // not a tool failure
             const msg = err instanceof Error ? err.message : String(err);
             const toolElapsed = Date.now() - toolStart;
             log.error('Tool.error', { step: step + 1, tool: call.name, elapsed_ms: toolElapsed, error: msg });
@@ -2396,6 +2400,7 @@ export class Brain {
         }
       }
 
+      assertLive(taskToken); // a released task must not end the new task's ride
       await taskCursor.end(); // the loop is over (max steps, abort, Stop): home before any closing bubble
 
       // === HALLUCINATION GUARD (v0.11.25) ===
@@ -2490,6 +2495,7 @@ export class Brain {
         unconfirmed = true;
       }
 
+      assertLive(taskToken); // nothing below may speak, log an end or touch history for a released task
       // D8: stepsUsed used to be `contents.length - history.length` which is
       // a message-count proxy, not a step count. It showed 0 for simple text
       // replies and 22 for a 12-step task. Use the actual loop counter.
@@ -2534,6 +2540,8 @@ export class Brain {
       if (answeredOk && this.taskOutcome === 'done') this.maybeFirstRunFollowUp();
       return finalSpoken || "I'm not sure what to say.";
     } catch (err) {
+      // Released after a hang while a newer task may be running: say nothing, touch nothing.
+      if (err instanceof TaskSuperseded) { log.info('Task.superseded', { task_id }); return ''; }
       // v0.20.0 — classify the exception so the bubble shows actionable copy
       // instead of swallowing every failure with the same "Hmm, that didn't
       // work" line. The forensic log audit found a real production case
@@ -2560,65 +2568,8 @@ export class Brain {
       this.taskOutcome = 'failed';
       return bubble;
     } finally {
-      this.stopHangWatch?.();
-      this.stopHangWatch = null;
-      this.runningTaskId = null;
-      this.isExecuting = false;
-      // v0.21 — the free Power pass covers exactly one task (done, error or
-      // cancel all land here); clear it and drop the renderer's ⚡ pill.
-      if (this.powerPassActive) {
-        // The pass covers one task: did it get anything done? (the owner report: a pass burned and nothing happened)
-        telemetry.track('power_pass', { outcome: this.passActions > 0 ? 'used' : 'no_action', turns: this.passTurns, actions: this.passActions });
-        this.powerPassActive = false;
-        this.emit('power-pass', false);
-      }
-      // v0.19.0-rc.5 — extend the proactive-quiet window past this reply. Replies
-      // never set noRepeatUntil before, so the proactive loop would re-fire
-      // ~10-60s after the user typed (depending on interval). Now any user
-      // turn buys POST_USER_QUIET_MS of silence. Use max() so a longer pre-existing
-      // cooldown (e.g. wake_greeting 120_000) isn't shortened by a fast reply.
-      this.noRepeatUntil = Math.max(this.noRepeatUntil, Date.now() + Brain.POST_USER_QUIET_MS);
-      // Clear task correlation id so subsequent proactive/idle log lines
-      // don't carry a stale id from a finished task.
-      setCurrentTaskId(undefined);
-      // v0.16.0 — stop the renderer's working-animation loop.
-      this.emit('working-stop', { outcome: this.taskOutcome });
-      try { taskFollow.end(); } catch { /* non-fatal */ }
-      try { await taskCursor.end(); } catch { /* non-fatal */ }
-
-      // v0.18.1 — stop the takeover monitor and, if user activity drove
-      // this cancellation, speak a context-appropriate message so the
-      // user knows Clippy noticed.
-      try {
-        userTakeover.stop();
-      } catch { /* non-fatal */ }
-      if (this.cancelReason) {
-        // v0.20.0 — be aware of WHERE the user went, not just that they took
-        // over. Best-effort read of the now-foreground app so Clippy
-        // acknowledges what the user is doing instead of a blind "I'll stop".
-        let where = '';
-        try {
-          const aw = await executeTool('get_active_window', {});
-          const parsed = JSON.parse(aw.text);
-          const name = (typeof parsed.processName === 'string' && parsed.processName)
-            || (typeof parsed.app === 'string' && parsed.app) || '';
-          if (name && name.toLowerCase() !== 'clippyai') where = name;
-        } catch { /* awareness is best-effort */ }
-        const tail = where ? ` You're in ${where} now — I'll hang back.` : '';
-        const base =
-          this.cancelReason === 'user_moved_cursor' ? `Go ahead, you've got the mouse.${tail}`
-          : this.cancelReason === 'user_typed' ? `All yours — go ahead and type.${tail}`
-          : `You've taken over.${tail}`;
-        // Remember the interrupted goal so the user can resume it by saying
-        // "keep going" / "continue" (handled at the top of handleUserMessage).
-        this.lastAbortedGoal = { text, at: Date.now() };
-        const msg = `${base} Say "keep going" to resume.`;
-        this.emit('clippy-speak', { text: msg, animate: 'Alert' });
-        log.info('Spoke user-takeover stop message', { reason: this.cancelReason, user_in: where });
-        this.cancelReason = null;
-      }
-      // Clippy stays always-on-top throughout — no re-assert needed.
-      // The window was never lowered during the loop.
+      // Only the task that still owns the slot tears down shared state (a released task must not touch the new one's).
+      if (this.taskSlot.finish(task_id)) await this.teardownTask(text);
     }
   }
 
@@ -3382,6 +3333,66 @@ ${typingLine}`;
     return out;
   }
 
+  /** What a finishing task puts back: executing flag, pass, quiet window, animation, takeover monitor. */
+  private async teardownTask(text: string): Promise<void> {
+      this.isExecuting = false;
+      // v0.21 — the free Power pass covers exactly one task (done, error or
+      // cancel all land here); clear it and drop the renderer's ⚡ pill.
+      if (this.powerPassActive) {
+        // The pass covers one task: did it get anything done? (the owner report: a pass burned and nothing happened)
+        telemetry.track('power_pass', { outcome: this.passActions > 0 ? 'used' : 'no_action', turns: this.passTurns, actions: this.passActions });
+        this.powerPassActive = false;
+        this.emit('power-pass', false);
+      }
+      // v0.19.0-rc.5 — extend the proactive-quiet window past this reply. Replies
+      // never set noRepeatUntil before, so the proactive loop would re-fire
+      // ~10-60s after the user typed (depending on interval). Now any user
+      // turn buys POST_USER_QUIET_MS of silence. Use max() so a longer pre-existing
+      // cooldown (e.g. wake_greeting 120_000) isn't shortened by a fast reply.
+      this.noRepeatUntil = Math.max(this.noRepeatUntil, Date.now() + Brain.POST_USER_QUIET_MS);
+      // Clear task correlation id so subsequent proactive/idle log lines
+      // don't carry a stale id from a finished task.
+      setCurrentTaskId(undefined);
+      // v0.16.0 — stop the renderer's working-animation loop.
+      this.emit('working-stop', { outcome: this.taskOutcome });
+      try { taskFollow.end(); } catch { /* non-fatal */ }
+      try { await taskCursor.end(); } catch { /* non-fatal */ }
+
+      // v0.18.1 — stop the takeover monitor and, if user activity drove
+      // this cancellation, speak a context-appropriate message so the
+      // user knows Clippy noticed.
+      try {
+        userTakeover.stop();
+      } catch { /* non-fatal */ }
+      if (this.cancelReason) {
+        // v0.20.0 — be aware of WHERE the user went, not just that they took
+        // over. Best-effort read of the now-foreground app so Clippy
+        // acknowledges what the user is doing instead of a blind "I'll stop".
+        let where = '';
+        try {
+          const aw = await executeTool('get_active_window', {});
+          const parsed = JSON.parse(aw.text);
+          const name = (typeof parsed.processName === 'string' && parsed.processName)
+            || (typeof parsed.app === 'string' && parsed.app) || '';
+          if (name && name.toLowerCase() !== 'clippyai') where = name;
+        } catch { /* awareness is best-effort */ }
+        const tail = where ? ` You're in ${where} now — I'll hang back.` : '';
+        const base =
+          this.cancelReason === 'user_moved_cursor' ? `Go ahead, you've got the mouse.${tail}`
+          : this.cancelReason === 'user_typed' ? `All yours — go ahead and type.${tail}`
+          : `You've taken over.${tail}`;
+        // Remember the interrupted goal so the user can resume it by saying
+        // "keep going" / "continue" (handled at the top of handleUserMessage).
+        this.lastAbortedGoal = { text, at: Date.now() };
+        const msg = `${base} Say "keep going" to resume.`;
+        this.emit('clippy-speak', { text: msg, animate: 'Alert' });
+        log.info('Spoke user-takeover stop message', { reason: this.cancelReason, user_in: where });
+        this.cancelReason = null;
+      }
+      // Clippy stays always-on-top throughout — no re-assert needed.
+      // The window was never lowered during the loop.
+  }
+
   /**
    * #58 — the task showed no sign of life for 120 s (a request or tool waiting
    * on something that never answers). End it where the user can see it, send
@@ -3389,7 +3400,7 @@ ${typingLine}`;
    * so the next message is not refused.
    */
   private onTaskHung(task_id: string): void {
-    if (this.runningTaskId !== task_id) return;
+    if (!this.taskSlot.isCurrent(task_id)) return;
     log.warn('Task.hung', { idle_ms: HANG_IDLE_MS });
     this.hangFired = true;
     this.cancelRequested = true;
@@ -3399,14 +3410,14 @@ ${typingLine}`;
     try { abortAllInFlightTools(); } catch (err) {
       log.warn('abortAllInFlightTools threw on hang (non-fatal)', serializeErr(err));
     }
+    void taskCursor.end().catch(() => {}); // stop riding the pointer: the hung call may never return
     this.emit('clippy-speak', { text: HUNG_MESSAGE, animate: 'Alert', tint: 'error' });
     void sendAutoReport('hang');
     const t = setTimeout(() => {
-      if (!this.isExecuting || this.runningTaskId !== task_id) return; // it unwound by itself
+      if (!this.isExecuting || !this.taskSlot.release(task_id)) return; // it unwound by itself, or a newer task owns the slot
       log.info('Task.end', { finalText: '(none)', taskCompleted: false, abortReason: 'hung', stepsUsed: null, released: true });
       telemetry.taskEnd('failed', 'hung', 0);
       this.taskOutcome = 'failed';
-      this.runningTaskId = null;
       this.isExecuting = false;
       setCurrentTaskId(undefined);
       try { userTakeover.stop(); } catch { /* non-fatal */ }
