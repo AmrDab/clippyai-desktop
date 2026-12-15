@@ -128,7 +128,8 @@ export function buildBundle(
   auto = false,
 ): { logs: string; manifest: Record<string, unknown> } {
   const sys = collectSystemInfo();
-  const boot = readBootLog();
+  // The boot.log tail is free-form text: an automatic report does not carry it.
+  const boot = auto ? '' : readBootLog();
   const dumps = listCrashDumps();
   const log = auto ? stripFreeText(content) : content;
   const { task_id, slice } = extractLastTaskSlice(log);
