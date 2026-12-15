@@ -184,7 +184,8 @@ function onApproval(e: approvalMod.ApprovalEvent): void {
     // Only cards from the running Live task. The card's own text can quote the
     // screen, so it is never sent to the voice model: the user reads it on screen.
     if (!active || !taskDelegation) return;
-    const byVoice = VOICE_APPROVABLE.has(e.actionClass ?? '');
+    // A card the risk check flagged (it carries a reason) always needs a click.
+    const byVoice = !e.reason && VOICE_APPROVABLE.has(e.actionClass ?? '');
     pendingApproval = { id: e.id, byVoice };
     heard = '';
     commentary(taskDelegation, byVoice
