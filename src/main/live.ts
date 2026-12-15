@@ -12,7 +12,7 @@
  * plan and the monthly minutes; audio goes straight between the app and OpenAI.
  */
 
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, systemPreferences } from 'electron';
 import { randomUUID } from 'crypto';
 import type { Brain } from './brain';
 import { runUserMessage } from './ipc';
@@ -71,6 +71,13 @@ function commentary(delegationId: string, content: string): void {
   send({ type: 'session.commentary.append', delegation_id: delegationId, content: clip(content) });
 }
 
+/** macOS asks once for the mic; elsewhere the mic is already allowed or the page reports the error. */
+async function micAllowed(): Promise<boolean> {
+  if (process.platform !== 'darwin') return true;
+  if (systemPreferences.getMediaAccessStatus('microphone') === 'granted') return true;
+  try { return await systemPreferences.askForMediaAccess('microphone'); } catch { return false; }
+}
+
 export function startLive(): void {
   if (active || !win || win.isDestroyed()) return;
   if (!canUseLive()) {
@@ -83,7 +90,13 @@ export function startLive(): void {
   reportedSeconds = 0;
   lastSpeechAt = Date.now();
   log.info('Live.start');
-  toPage('live-control', { action: 'start' });
+  void micAllowed().then((ok) => {
+    if (!active) return;
+    if (ok) { toPage('live-control', { action: 'start' }); return; }
+    log.warn('Live.mic_denied');
+    stopLive('mic_denied');
+    say('I need the microphone for Live mode. Turn on ClippyAI in System Settings → Privacy & Security → Microphone, then try again.', 'GetAttention');
+  });
   say("Live mode is on. Just talk, and I'll keep listening until you say \"all done\" or press the mic again.", 'GetAttention');
   armIdle();
 }
