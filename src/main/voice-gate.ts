@@ -60,6 +60,16 @@ export function rmsOf(frames: ArrayLike<number>[]): number {
 
 /** Energy and length of a clip from the recorder: 16-bit mono PCM behind a
  *  44-byte WAV header (src/renderer/recorder.ts encodeWav). */
+/**
+ * Whisper's audio context for a clip: it encodes a fixed 30 s window (1500)
+ * unless told less, which was most of a short request's time. 50 per second of
+ * audio plus a margin, in steps of 64. Measured 2026-12-16 on a 3 s request:
+ * about 2.2 s at 1500, about 1.1 s at 384, same words.
+ */
+export function whisperAudioCtx(durationMs: number): number {
+  return Math.min(1500, Math.ceil(((durationMs / 1000) * 50 + 128) / 64) * 64);
+}
+
 export function wavStats(wav: Uint8Array): ClipStats {
   if (wav.byteLength <= 44) return { rms: 0, durationMs: 0 };
   const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);

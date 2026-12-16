@@ -55,6 +55,8 @@ let idleTimer: NodeJS.Timeout | null = null;
 let lastStepAt = 0;
 /** Hands-free: a request is running (the mic reopens when it ends). */
 let localBusy = false;
+const ACKS = ['On it!', 'Sure!', 'Okay!', 'Got it!'];
+let ackTurn = 0;
 
 export function isLiveActive(): boolean { return active; }
 
@@ -235,6 +237,8 @@ async function onLocalHeard(raw: string): Promise<void> {
   }
   if (isStopRequest(text)) { brain?.stopTask(); listen(); return; }
   if (localBusy || !brain || !win || win.isDestroyed()) { listen(); return; }
+  // Something right away: the first real reply is a model turn (about 3 s) away.
+  say(ACKS[ackTurn++ % ACKS.length], 'Writing');
   localBusy = true;
   try {
     await dispatchMod.whileWorking(() => runUserMessage(brain!, win!, text));

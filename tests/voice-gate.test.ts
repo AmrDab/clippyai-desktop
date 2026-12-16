@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  cleanTranscript, rmsOf, wavStats, isSilentClip, silentMicMessage, isDeadMic, micSwitchedMessage,
+  cleanTranscript, whisperAudioCtx, rmsOf, wavStats, isSilentClip, silentMicMessage, isDeadMic, micSwitchedMessage,
   HEARD_NOTHING, LOW_ENERGY_RMS, SHORT_CLIP_MS, SILENT_CLIP_RMS, DEAD_MIC_RMS,
 } from '../src/main/voice-gate';
 
@@ -16,6 +16,16 @@ function wav(amplitude: number, samples: number): Uint8Array {
   for (let i = 0; i < samples; i++) view.setInt16(44 + i * 2, Math.round(amplitude * 0x7fff), true);
   return new Uint8Array(buf);
 }
+
+describe('whisperAudioCtx', () => {
+  it('covers the clip with a margin, in steps of 64, never past the 30 s window', () => {
+    expect(whisperAudioCtx(3000)).toBe(320);
+    expect(whisperAudioCtx(10_000)).toBe(640);
+    expect(whisperAudioCtx(0)).toBe(128);
+    expect(whisperAudioCtx(30_000)).toBe(1500);
+    expect(whisperAudioCtx(60_000)).toBe(1500);
+  });
+});
 
 describe('cleanTranscript — non-speech output never becomes a message', () => {
   it('drops whisper non-speech tags whatever the clip energy', () => {

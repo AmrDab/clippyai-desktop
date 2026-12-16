@@ -12,7 +12,7 @@ import * as openaiVoice from './openai-voice';
 import { isOpenAiKeyPresent, getSttEngine } from './license';
 // Static import (bundle-anchor rule) — the on-device Apple Speech engine.
 import * as macBridge from './mac-bridge-native';
-import { cleanTranscript, wavStats } from './voice-gate';
+import { cleanTranscript, wavStats, whisperAudioCtx } from './voice-gate';
 
 const log = createLogger('STT');
 
@@ -211,7 +211,9 @@ async function transcribeRaw(
       '-f', tmpFile,
       '-nt',            // no timestamps in output — we just want the text
       '-l', 'en',
-      '-t', '4',        // 4 threads — desktop apps shouldn't peg every core
+      // Half the cores, 4 to 8: desktop apps shouldn't peg every core.
+      '-t', String(Math.min(8, Math.max(4, Math.floor(os.cpus().length / 2)))),
+      '-ac', String(whisperAudioCtx(wavStats(wavBuffer).durationMs)), // encode only as much as the clip holds
       '--no-prints',    // suppress whisper's diagnostic banner
     ];
     if (opts.initialPrompt) {

@@ -12,6 +12,8 @@ import { encodeWav } from './recorder';
 
 /** Audio kept from just before the gate opened, so the first syllable isn't cut. */
 const PRE_ROLL_MS = 400;
+/** The gate's tail. The clip is kept whole once speech starts, so a long tail only delayed the end of a request. */
+const HOLD_MS = 300;
 
 export class HandsFreeClient {
   active = false;
@@ -19,8 +21,9 @@ export class HandsFreeClient {
   private mic: MediaStream | null = null;
   private ctx: AudioContext | null = null;
   private node: ScriptProcessorNode | null = null;
-  private gate = new NoiseGate();
-  private turn = new TalkTurn(1000, 180_000);
+  private gate = new NoiseGate(HOLD_MS);
+  /** 0.7 s of quiet ends a request (owner 2026-12-16: faster than Live's 1 s). */
+  private turn = new TalkTurn(700, 180_000);
   private pre: Float32Array[] = [];
   private clip: Float32Array[] = [];
   private rate = 48000;
@@ -38,7 +41,7 @@ export class HandsFreeClient {
       const ctx = new AudioContext();
       this.ctx = ctx;
       this.rate = ctx.sampleRate;
-      this.gate = new NoiseGate();
+      this.gate = new NoiseGate(HOLD_MS);
       const src = ctx.createMediaStreamSource(this.mic);
       const node = ctx.createScriptProcessor(2048, 1, 1);
       this.node = node;
