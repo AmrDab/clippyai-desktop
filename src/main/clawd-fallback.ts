@@ -58,8 +58,11 @@ let disabled = false;
 let respawns: number[] = [];
 let intentionalStop = false;
 const MAX_RESPAWNS_60S = 3;
-// The first start after an install loads ~47 MB from a cold disk.
-const READY_TIMEOUT_MS = 20_000;
+// The first start in a session can take ~24 s (a cold disk, antivirus): the
+// handshake may finish in the background, so a tool call never waits that long.
+const READY_TIMEOUT_MS = 45_000;
+/** A tool call waits this long for a start in progress, then goes on without the fallback. */
+const CALL_WAIT_MS = 8_000;
 
 /**
  * Map of in-process tool names → clawdcursor tool names where an equivalent
@@ -230,15 +233,22 @@ export function clawdSpawn(
  */
 let starting: Promise<void> | null = null;
 let startFailures = 0;
-export async function ensureClawd(): Promise<boolean> {
+export async function ensureClawd(maxWaitMs = CALL_WAIT_MS): Promise<boolean> {
   if (client) return true;
   if (disabled) return false;
   if (!starting) {
     starting = startClawd().catch((err) => log.warn('clawdcursor start failed', serializeErr(err)))
       .finally(() => { starting = null; });
   }
-  await starting;
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([starting, new Promise<void>((r) => { timer = setTimeout(r, maxWaitMs); })]);
+  clearTimeout(timer);
   return client !== null;
+}
+
+/** A task is starting on a plan with hands: start the fallback now, so a click that needs it doesn't wait for a cold start. */
+export function prewarmClawd(): void {
+  if (!client && !disabled && !starting) void ensureClawd(0);
 }
 
 async function startClawd(): Promise<void> {

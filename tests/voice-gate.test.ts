@@ -24,6 +24,12 @@ describe('cleanTranscript — non-speech output never becomes a message', () => 
       expect(cleanTranscript(t, quiet)).toBe('');
     }
   });
+  it('drops a transcript that is only sound labels (a noise in hands-free mode)', () => {
+    for (const t of ['(sighs)', '(dog barks)', '[laughter]', '*coughs*', '(sighs) [music]']) {
+      expect(cleanTranscript(t, spoken)).toBe('');
+    }
+    expect(cleanTranscript('(sighs) open notepad', spoken)).toBe('(sighs) open notepad');
+  });
   it('drops the silence phrases on a quiet clip', () => {
     for (const t of ['you', 'You', 'Thank you.', 'thank you', 'Thanks for watching.', 'Thanks for watching!']) {
       expect(cleanTranscript(t, quiet)).toBe('');

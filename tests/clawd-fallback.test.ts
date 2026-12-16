@@ -221,7 +221,7 @@ describe('lifecycle over stdio', () => {
     expect(state.transports).toHaveLength(1);
     expect(state.transports[0].params).toMatchObject({ command: process.execPath, args: [launcher, 'mcp'], stderr: 'pipe' });
     expect(state.transports[0].params.env.ELECTRON_RUN_AS_NODE).toBe('1');
-    expect(state.connectOptions[0]).toEqual({ timeout: 20_000 });
+    expect(state.connectOptions[0]).toEqual({ timeout: 45_000 });
     expect(m.clawdState()).toEqual({ state: 'ready', source: 'bundled', pid: 4242 });
 
     expect(await m.callClawdTool('mouse_click', { x: 5, y: 6, space: 'screen' }, 8_000)).toEqual({ text: 'ok' });
@@ -248,6 +248,15 @@ describe('lifecycle over stdio', () => {
     expect(m.isClawdAvailable()).toBe(false);
     expect(await m.ensureClawd()).toBe(false);
     expect(state.transports).toHaveLength(2); // not tried again
+  });
+
+  it('a prewarm starts the fallback once; a tool call then finds it ready', async () => {
+    withBundle();
+    const m = await load();
+    m.prewarmClawd();
+    m.prewarmClawd();
+    expect(await m.ensureClawd()).toBe(true);
+    expect(state.transports).toHaveLength(1);
   });
 
   it('a retry after a slow first start brings the fallback up', async () => {

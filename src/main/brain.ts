@@ -1485,6 +1485,7 @@ export class Brain {
         light,
         task_id,
       });
+      if (isPaidPlan(getPlan())) clawdFallbackMod.prewarmClawd();
       // v0.17.2 — inject installed-skill awareness directly into the
       // user-turn preamble so the model SEES the skills it has.
       // Previously the brain only sent `installed_skills` server-side

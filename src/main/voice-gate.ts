@@ -77,6 +77,7 @@ export function wavStats(wav: Uint8Array): ClipStats {
 const NON_SPEECH_TAG = /[[(]\s*(blank[_ ]audio|silence|music|inaudible)\s*[\])]/gi;
 // What whisper invents for near-silent or very short clips.
 const SILENCE_PHRASES = new Set(['you', 'thank you', 'thanks for watching']);
+const SOUND_LABEL = /[[(][^\])]*[\])]|\*[^*]*\*/g;
 
 /**
  * The transcript with non-speech output removed; '' when nothing was said.
@@ -86,6 +87,8 @@ const SILENCE_PHRASES = new Set(['you', 'thank you', 'thanks for watching']);
  */
 export function cleanTranscript(text: string, clip: ClipStats): string {
   const t = text.replace(NON_SPEECH_TAG, ' ').replace(/\s+/g, ' ').trim();
+  // Only sound labels ("(sighs)", "[dog barks]", "*laughs*"): a noise, not a request.
+  if (!t.replace(SOUND_LABEL, '').replace(/[\s.!?,]/g, '')) return '';
   const bare = t.toLowerCase().replace(/[.!?,\s]+$/, '');
   const doubtful = clip.rms < LOW_ENERGY_RMS || clip.durationMs < SHORT_CLIP_MS;
   if (doubtful && SILENCE_PHRASES.has(bare)) return '';
