@@ -24,6 +24,7 @@ import type { Brain } from './brain';
 import { runUserMessage } from './ipc';
 import * as dispatchMod from './dispatch';
 import * as approvalMod from './approval';
+import { prewarmClawd } from './clawd-fallback';
 import { getLicenseKey, getPlan } from './license';
 import { createLogger } from './logger';
 import { clip, taskFromTranscript, isStopRequest, approvalAnswer, isAllDone, VOICE_APPROVABLE } from './live-core';
@@ -102,6 +103,8 @@ export function startLive(): void {
   reportedSeconds = 0;
   lastSpeechAt = Date.now();
   log.info('Live.start', { engine: ENGINE });
+  // A cold first start of clawdcursor can take 20-45 s while Windows reads its files; start it now, not at the first request.
+  prewarmClawd();
   void micAllowed().then((ok) => {
     if (!active) return;
     if (ok) { toPage('live-control', { action: 'start', engine: ENGINE }); return; }
