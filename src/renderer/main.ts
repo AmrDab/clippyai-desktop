@@ -9,6 +9,7 @@ import { EASE_OUT, DUR, reducedMotion } from './motion';
 import { silentGapMs, AFTER_SPEECH_MS, type ScriptPayload, type ScriptLine } from '../main/first-run';
 import { reactToDrop, lookFor, emptyDragState } from './drag-react';
 import { LiveClient } from './live';
+import { HandsFreeClient } from './handsfree';
 
 // Window.clippy types live in src/preload/api.d.ts (single source of truth).
 
@@ -91,11 +92,15 @@ async function init(): Promise<void> {
   // Live mode (main/live.ts): Clippy's realtime voice replaces the speech voice while it is on.
   const live = new LiveClient();
   live.onSpeaking = (speaking) => { if (speaking) clippyCtrl.playNamed('Explain'); };
+  // Hands-free (the default engine): the same loop, transcribed on the computer, answered by the speech voice.
+  const handsFree = new HandsFreeClient(() => tts.isSpeaking());
   window.clippy.onLiveControl?.((p) => {
-    if (p.action === 'start') { tts.stop(); void live.start(); }
-    else if (p.action === 'listen') { tts.stop(); live.listen(); }
-    else if (p.action === 'unlisten') live.unlisten();
-    else live.stop();
+    if (p.action === 'start') {
+      if (p.engine === 'gpt') { tts.stop(); void live.start(); } else void handsFree.start();
+    } else if (p.action === 'listen') {
+      if (handsFree.active) handsFree.listenWhenQuiet(); else { tts.stop(); live.listen(); }
+    } else if (p.action === 'unlisten') { live.unlisten(); handsFree.unlisten(); }
+    else { live.stop(); handsFree.stop(); }
   });
   window.clippy.onLiveCommand?.((ev) => live.send(ev));
   const speakAloud = (text: string): void => { if (!live.active) tts.speak(text); };
@@ -172,6 +177,7 @@ async function init(): Promise<void> {
       clippyCtrl.alert();
     }
   });
+  handsFree.onListening = (on) => bubbleCtrl.setLiveListening(on);
   live.onListening = (on) => {
     bubbleCtrl.setLiveListening(on);
     // No bubble text here: it would replace an Approve card that is up.

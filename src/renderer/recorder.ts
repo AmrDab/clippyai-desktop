@@ -335,7 +335,7 @@ export class Recorder {
 
 const TARGET_RATE = 16000;
 
-function encodeWav(buffers: Float32Array[], sourceRate: number): Uint8Array {
+export function encodeWav(buffers: Float32Array[], sourceRate: number): Uint8Array {
   // Concatenate all source buffers into one Float32Array.
   let total = 0;
   for (const b of buffers) total += b.length;

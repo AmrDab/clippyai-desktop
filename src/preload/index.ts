@@ -63,7 +63,7 @@ contextBridge.exposeInMainWorld('clippy', {
   liveOffer: (sdp: string) => ipcRenderer.invoke('live-offer', sdp),
   liveEvent: (ev: unknown) => ipcRenderer.send('live-event', ev),
   liveMic: () => ipcRenderer.invoke('live-mic'),
-  onLiveControl: (cb: (p: { action: 'start' | 'stop' | 'listen' | 'unlisten' }) => void) => {
+  onLiveControl: (cb: (p: { action: 'start' | 'stop' | 'listen' | 'unlisten'; engine?: 'local' | 'gpt' }) => void) => {
     ipcRenderer.on('live-control', (_e, p) => cb(p));
   },
   onLiveCommand: (cb: (ev: Record<string, unknown>) => void) => {

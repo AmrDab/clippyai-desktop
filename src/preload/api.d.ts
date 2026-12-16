@@ -245,7 +245,7 @@ interface Window {
     liveOffer?: (sdp: string) => Promise<{ sdp?: string; error?: string }>;
     liveEvent?: (ev: unknown) => void;
     liveMic?: () => Promise<boolean>;
-    onLiveControl?: (cb: (p: { action: 'start' | 'stop' | 'listen' | 'unlisten' }) => void) => void;
+    onLiveControl?: (cb: (p: { action: 'start' | 'stop' | 'listen' | 'unlisten'; engine?: 'local' | 'gpt' }) => void) => void;
     onLiveCommand?: (cb: (ev: Record<string, unknown>) => void) => void;
     sttStatus?: () => Promise<{ ready: boolean; reason?: string }>;
     /** Voice input microphone chosen in Settings → Voice; deviceId '' = Automatic. */

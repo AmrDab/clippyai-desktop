@@ -10,6 +10,12 @@
  * The WebRTC connection lives in the bubble's page (renderer/live.ts). The
  * server (/v1/live/session) forwards the SDP offer with its key and checks the
  * plan and the monthly minutes; audio goes straight between the app and OpenAI.
+ *
+ * Hands-free (the default engine, owner 2026-12-16: no paid voice): the page
+ * (renderer/handsfree.ts) transcribes each request on the computer and sends it
+ * as 'local.heard'; it runs as a normal request, Clippy's speech voice answers,
+ * and the mic reopens when the task is done. GPT-Live stays for dev runs with
+ * CLIPPY_LIVE_ENGINE=gpt.
  */
 
 import { app, BrowserWindow, ipcMain, systemPreferences } from 'electron';
@@ -33,6 +39,8 @@ function devHeaders(): Record<string, string> {
   return v ? { 'Cloudflare-Workers-Version-Overrides': `clippyai-api="${v}"` } : {};
 }
 
+const ENGINE: 'local' | 'gpt' = !app.isPackaged && process.env.CLIPPY_LIVE_ENGINE === 'gpt' ? 'gpt' : 'local';
+
 let brain: Brain | null = null;
 let win: BrowserWindow | null = null;
 let active = false;
@@ -45,6 +53,8 @@ let pendingApproval: { id: string; byVoice: boolean } | null = null;
 let reportedSeconds = 0;
 let idleTimer: NodeJS.Timeout | null = null;
 let lastStepAt = 0;
+/** Hands-free: a request is running (the mic reopens when it ends). */
+let localBusy = false;
 
 export function isLiveActive(): boolean { return active; }
 
@@ -89,10 +99,10 @@ export function startLive(): void {
   taskDelegation = null;
   reportedSeconds = 0;
   lastSpeechAt = Date.now();
-  log.info('Live.start');
+  log.info('Live.start', { engine: ENGINE });
   void micAllowed().then((ok) => {
     if (!active) return;
-    if (ok) { toPage('live-control', { action: 'start' }); return; }
+    if (ok) { toPage('live-control', { action: 'start', engine: ENGINE }); return; }
     log.warn('Live.mic_denied');
     stopLive('mic_denied');
     say('I need the microphone for Live mode. Turn on ClippyAI in System Settings → Privacy & Security → Microphone, then try again.', 'GetAttention');
@@ -142,7 +152,7 @@ function armIdle(): void {
   if (idleTimer) clearTimeout(idleTimer);
   idleTimer = setTimeout(() => {
     if (!active) return;
-    if (taskDelegation || Date.now() - lastSpeechAt < IDLE_MS) { armIdle(); return; }
+    if (taskDelegation || localBusy || Date.now() - lastSpeechAt < IDLE_MS) { armIdle(); return; }
     stopLive('idle');
     say('I stopped listening since it went quiet. Start Live mode again any time.', 'Wave');
   }, IDLE_MS);
@@ -208,6 +218,35 @@ async function onDelegation(id: string): Promise<void> {
   if (active) commentary(id, `Result: ${reply || 'Done.'}`);
 }
 
+/** Hands-free: one request heard and transcribed on the computer. */
+async function onLocalHeard(raw: string): Promise<void> {
+  lastSpeechAt = Date.now();
+  const text = taskFromTranscript(raw);
+  log.info('Live.heard', words(text));
+  const listen = (): void => { if (active) toPage('live-control', { action: 'listen' }); };
+  if (!text) { listen(); return; }
+  if (endIfDone(text)) return;
+  // The mic is open during a task only for a card a spoken yes/no may answer.
+  if (pendingApproval) {
+    const answer = approvalAnswer(text);
+    if (answer && pendingApproval.byVoice) approvalMod.resolveApproval(pendingApproval.id, answer === 'yes');
+    else listen();
+    return;
+  }
+  if (isStopRequest(text)) { brain?.stopTask(); listen(); return; }
+  if (localBusy || !brain || !win || win.isDestroyed()) { listen(); return; }
+  localBusy = true;
+  try {
+    await dispatchMod.whileWorking(() => runUserMessage(brain!, win!, text));
+  } catch (err) {
+    log.error('Live task threw', { err: String(err) });
+    say('That failed with an error.', 'Alert');
+  } finally {
+    localBusy = false;
+  }
+  listen();
+}
+
 function onBrainEmit(channel: string, payload?: unknown): void {
   if (!active || !taskDelegation) return;
   if (channel === 'tool-step') {
@@ -223,11 +262,13 @@ function onApproval(e: approvalMod.ApprovalEvent): void {
   if (e.type === 'ask') {
     // Only cards from the running Live task. The card's own text can quote the
     // screen, so it is never sent to the voice model: the user reads it on screen.
-    if (!active || !taskDelegation) return;
+    if (!active || !(taskDelegation || localBusy)) return;
     // A card the risk check flagged (it carries a reason) always needs a click.
     const byVoice = !e.reason && VOICE_APPROVABLE.has(e.actionClass ?? '');
     pendingApproval = { id: e.id, byVoice };
     heard = '';
+    // Hands-free: the card is on screen; open the mic for a spoken yes or no.
+    if (!taskDelegation) { if (byVoice) toPage('live-control', { action: 'listen' }); return; }
     commentary(taskDelegation, byVoice
       ? 'The next step needs the user\'s OK; it is shown on screen. Ask them to say yes or no.'
       : 'The next step needs the user\'s OK on screen: ask them to press Approve or Deny on the card.');
@@ -318,6 +359,9 @@ export function initLive(brainRef: Brain, mainWindow: BrowserWindow): void {
           const text = ev.text.trim();
           approvalMod.afterApprovals(() => toPage('clippy-speak', { text, animate: 'Explain' }));
         }
+        break;
+      case 'local.heard':
+        if (typeof ev.text === 'string') void onLocalHeard(ev.text);
         break;
       case 'session.delegation.created':
         if (ev.delegation?.id) void onDelegation(ev.delegation.id);
