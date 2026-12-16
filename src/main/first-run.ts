@@ -169,7 +169,7 @@ export function wakeScript(lang: Lang): ScriptPayload {
   };
 }
 
-/** The plan line: Free states a fact about Clippy, Power/Max says he has hands. */
+/** The plan line (every plan has hands now; `paid` picks the Free or Power/Max string). */
 function planLine(lang: Lang, paid: boolean): ScriptLine {
   return paid
     ? { text: t(lang, 'plan.paid'), animate: 'Explain' }

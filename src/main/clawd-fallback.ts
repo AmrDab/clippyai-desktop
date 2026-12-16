@@ -246,7 +246,7 @@ export async function ensureClawd(maxWaitMs = CALL_WAIT_MS): Promise<boolean> {
   return client !== null;
 }
 
-/** A task is starting on a plan with hands: start the fallback now, so a click that needs it doesn't wait for a cold start. */
+/** A task is starting (every plan has hands): start the fallback now, so a click that needs it doesn't wait for a cold start. */
 export function prewarmClawd(): void {
   if (!client && !disabled && !starting) void ensureClawd(0);
 }

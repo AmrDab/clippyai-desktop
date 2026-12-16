@@ -4,7 +4,8 @@
  *
  * The license key and the code are never logged; outcome codes only.
  */
-import { net, shell, BrowserWindow } from 'electron';
+import { net, app, shell, BrowserWindow } from 'electron';
+import { devVersionHeaders } from './dev-version';
 import { createLogger } from './logger';
 import * as telemetry from './telemetry';
 import * as api from './account-api';
@@ -18,7 +19,8 @@ import { getLicenseKey, getPlan, saveLicense, getBuddyName, getTtsVoice, setPlan
 const log = createLogger('Account');
 
 // net.fetch honours the system proxy (plain fetch in main does not).
-const netFetch: api.FetchLike = (url, init) => net.fetch(url, init as unknown as RequestInit);
+const netFetch: api.FetchLike = (url, init) =>
+  net.fetch(url, { ...init, headers: { ...init.headers, ...devVersionHeaders(app.isPackaged) } } as unknown as RequestInit);
 
 /** Open the email + code setup window (also used when there is no license and Clippy is asked something). */
 export function openSetup(): void {

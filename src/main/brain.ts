@@ -76,6 +76,7 @@ import { isPlainChat, type PlainChatContext } from './plain-chat';
 import { freshUnsolicited, unsolicitedNote, type Unsolicited } from './unsolicited';
 import * as telemetry from './telemetry';
 import Store from 'electron-store';
+import { devVersionHeaders } from './dev-version';
 import { createLogger, serializeErr, setCurrentTaskId, redactArgs, resultForLog } from './logger';
 import { offerReply } from './offer-reply';
 import { randomUUID } from 'crypto';
@@ -1213,7 +1214,7 @@ export class Brain {
       }
       if (reply === 'open_upgrade') {
         log.info('Upsell.affirmed', { action: 'open_upgrade', task_id });
-        const line = "Great! I'm opening the Power checkout. Finish there and my hands are back. 📎";
+        const line = "Great! I'm opening the Power checkout. Finish there and I get way more room. 📎";
         this.emit('clippy-speak', { text: line, animate: 'Congratulate' });
         void import('./account')
           .then((m) => m.startUpgrade('power', this.win))
@@ -1485,7 +1486,7 @@ export class Brain {
         light,
         task_id,
       });
-      if (isPaidPlan(getPlan())) clawdFallbackMod.prewarmClawd();
+      clawdFallbackMod.prewarmClawd();
       // v0.17.2 — inject installed-skill awareness directly into the
       // user-turn preamble so the model SEES the skills it has.
       // Previously the brain only sent `installed_skills` server-side
@@ -3526,6 +3527,7 @@ ${typingLine}`;
       req.setHeader('Content-Type', 'application/json');
       req.setHeader('Authorization', `Bearer ${licenseKey}`);
       req.setHeader('X-Client-Version', app.getVersion());
+      for (const [k, v] of Object.entries(devVersionHeaders(app.isPackaged))) req.setHeader(k, v);
       // Stop / sleep / a new message abort this request the moment they
       // arrive (turnWaits.abortAll()), instead of waiting for the answer.
       let aborted = false;

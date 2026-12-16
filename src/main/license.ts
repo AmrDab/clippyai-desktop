@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { clearAllSecrets } from './skills/secrets';
+import { devVersionHeaders } from './dev-version';
 import { classifyValidateResponse, VALIDATE_TIMEOUT_MS } from './license-verdict';
 
 const API_BASE = 'https://api.clippyai.app';
@@ -296,6 +297,7 @@ export async function validateLicenseKey(key: string): Promise<ValidationResult>
       method: 'POST',
     });
     req.setHeader('Content-Type', 'application/json');
+    for (const [k, v] of Object.entries(devVersionHeaders(app.isPackaged))) req.setHeader(k, v);
 
     const grantGraceIfPossible = (): ValidationResult => {
       // API unreachable / 5xx / parse failure — only grant grace if a

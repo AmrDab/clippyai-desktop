@@ -17,6 +17,7 @@ import fs from 'fs';
 import path from 'path';
 import { getLicenseKey } from './license';
 import { createLogger } from './logger';
+import { devVersionHeaders } from './dev-version';
 import * as telemetry from './telemetry';
 import { PROVIDER_PRESETS, getPreset, baseUrlProblem, baseUrlHost, type ProviderPreset } from './byok/presets';
 import { buildKitUrl, loadKitCache, resolveKit, saveKitCache, type AgentKit, type KitCache } from './byok/kit';
@@ -189,6 +190,9 @@ function target(): ByokTarget {
 }
 
 const fetchImpl = (url: string, init: RequestInit) => fetch(url, init);
+// Kit fetch goes to api.clippyai.app only (fetchImpl also reaches the user's own provider).
+const kitFetch = (url: string, init: RequestInit) =>
+  fetch(url, { ...init, headers: { ...(init.headers as Record<string, string>), ...devVersionHeaders(app.isPackaged) } });
 
 export async function testByokConnection(): Promise<{ ok: boolean; message: string }> {
   const { preset, baseUrl, model } = effective();
@@ -219,7 +223,7 @@ export type KitResult = { kit: AgentKit } | { kit: null; error: 'invalid_key' | 
 export async function getKitForTurn(q: { caps?: Record<string, boolean>; toolTiers?: Record<string, unknown> }): Promise<KitResult> {
   const url = buildKitUrl(API_BASE, { platform: process.platform, caps: q.caps, toolTiers: q.toolTiers });
   const before = kitCacheState();
-  const r = await resolveKit({ cache: before, url, licenseKey: getLicenseKey(), fetch: fetchImpl });
+  const r = await resolveKit({ cache: before, url, licenseKey: getLicenseKey(), fetch: kitFetch });
   if (r.kit) {
     if (r.cache !== before) {
       kitCache = r.cache;

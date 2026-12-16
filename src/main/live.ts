@@ -27,6 +27,7 @@ import * as approvalMod from './approval';
 import { prewarmClawd } from './clawd-fallback';
 import { getLicenseKey, getPlan } from './license';
 import { createLogger } from './logger';
+import { devVersionHeaders } from './dev-version';
 import { clip, taskFromTranscript, isStopRequest, approvalAnswer, isAllDone, VOICE_APPROVABLE } from './live-core';
 
 const log = createLogger('Live');
@@ -36,8 +37,7 @@ const IDLE_MS = 3 * 60_000;
 const LIVE_PLANS = new Set(['power', 'max']);
 /** Dev runs only: send Live requests to a staged server version (wrangler versions, 0% traffic). */
 function devHeaders(): Record<string, string> {
-  const v = !app.isPackaged ? process.env.CLIPPY_CF_VERSION : undefined;
-  return v ? { 'Cloudflare-Workers-Version-Overrides': `clippyai-api="${v}"` } : {};
+  return devVersionHeaders(app.isPackaged);
 }
 
 const ENGINE: 'local' | 'gpt' = !app.isPackaged && process.env.CLIPPY_LIVE_ENGINE === 'gpt' ? 'gpt' : 'local';

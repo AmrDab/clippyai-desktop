@@ -60,7 +60,7 @@ const en = {
   'wake.3': "I'm Clippy, and apparently I live on your screen now. What's your name?",
   'name.placeholder': 'Type your name',
   'name.react': "{name}! Nice to meet you. You're officially the first person I've ever met.",
-  'plan.free': "I'm on the Free plan, so no hands yet. But I can chat, read your screen and look things up.",
+  'plan.free': "I'm on the Free plan and I've got hands. I can click, type, open apps and send email.",
   'plan.paid': "And good news: I've got hands. I can click, type, open apps and send email for you.",
   'name.skip': "No problem. I'll call you 'you'. Works surprisingly well.",
   'name.later': 'By the way, I never got your name. What should I call you?',
