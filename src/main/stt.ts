@@ -13,7 +13,7 @@ import { isOpenAiKeyPresent, getSttEngine } from './license';
 // Static import (bundle-anchor rule) — the on-device Apple Speech engine.
 import * as macBridge from './mac-bridge-native';
 import { cleanTranscript, wavStats, whisperAudioCtx } from './voice-gate';
-// Static import (bundle-anchor rule) � on-device Parakeet (utilityProcess), Windows.
+// Static import (bundle-anchor rule) — on-device Parakeet (utilityProcess), Windows.
 import * as parakeet from './parakeet';
 
 const log = createLogger('STT');
