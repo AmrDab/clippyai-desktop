@@ -4,6 +4,16 @@ import { resolve } from 'path';
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    build: {
+      rollupOptions: {
+        // The Parakeet speech engine runs in its own utilityProcess
+        // (src/main/parakeet.ts forks out/main/parakeet-worker.js).
+        input: {
+          index: resolve(__dirname, 'src/main/index.ts'),
+          'parakeet-worker': resolve(__dirname, 'src/main/parakeet-worker.ts'),
+        },
+      },
+    },
   },
   preload: {
     plugins: [externalizeDepsPlugin()],

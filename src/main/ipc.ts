@@ -1001,6 +1001,12 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
     return true;
   });
 
+  // Recording started: warm the Parakeet engine while the user is talking.
+  ipcMain.on('stt-prewarm', async (event) => {
+    if (!senderIsWindow(event, mainWindow)) return;
+    try { (await import('./parakeet')).prewarm(); } catch { /* whisper path still works */ }
+  });
+
   ipcMain.handle('stt-status', async () => {
     try {
       const stt = await import('./stt');

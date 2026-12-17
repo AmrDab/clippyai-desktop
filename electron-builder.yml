@@ -61,10 +61,16 @@ win:
     - out/**/*
     - assets/**/*
     - "!assets/agents/**"
+    - "!**/node_modules/sherpa-onnx-{darwin,linux}-*/**"
     - "!**/node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}/**"
     - "!**/node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**"
     - "!**/node_modules/onnxruntime-web/**"
     - "!**/node_modules/harper.js/dist/{binaryInlined.js,slimBinaryInlined.js,slimBinary.js,harper_wasm_slim_bg.wasm}"
+  # sherpa-onnx (Parakeet speech engine, run by the utilityProcess): the
+  # addon and the onnxruntime/sherpa DLLs next to it must be real files.
+  asarUnpack:
+    - "**/node_modules/sherpa-onnx-node/**"
+    - "**/node_modules/sherpa-onnx-win-*/**"
   # Windows-only resources (merged with the top-level extraResources).
   extraResources:
     - from: assets/scripts

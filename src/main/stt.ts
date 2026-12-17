@@ -13,6 +13,8 @@ import { isOpenAiKeyPresent, getSttEngine } from './license';
 // Static import (bundle-anchor rule) â€” the on-device Apple Speech engine.
 import * as macBridge from './mac-bridge-native';
 import { cleanTranscript, wavStats, whisperAudioCtx } from './voice-gate';
+// Static import (bundle-anchor rule) — on-device Parakeet (utilityProcess), Windows.
+import * as parakeet from './parakeet';
 
 const log = createLogger('STT');
 
@@ -153,6 +155,14 @@ async function transcribeRaw(
   wavBuffer: Uint8Array | Buffer,
   opts: TranscribeOptions,
 ): Promise<TranscribeResult> {
+  // Windows: Parakeet once its model is downloaded + verified. Any failure
+  // falls through to whisper for this clip.
+  if (WHISPER_NATIVE && parakeet.isReady()) {
+    const r = await parakeet.transcribe(wavBuffer);
+    if (r.ok) return r;
+    log.warn('STT.parakeet failed, falling back to whisper', { error: r.error });
+  }
+
   const ready = isSttReady();
   if (!ready.ready) return { ok: false, error: ready.reason };
 

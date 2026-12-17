@@ -125,6 +125,7 @@ import { initLive } from './live';
 import { runUserMessage } from './ipc';
 import { refreshTrayTooltip } from './tray';
 import { getLicenseKey } from './license';
+import { startBackgroundDownload as startParakeetDownload } from './parakeet-model';
 
 bootLog('IMPORTS_LOADED');
 
@@ -381,6 +382,7 @@ app.whenReady().then(async () => {
 
   initStartup();
   cleanOldLogs();
+  startParakeetDownload(); // Windows: fetch the speech model in the background (2 min after launch)
   // The removed "Connect an agent" feature kept an access token here: delete it on upgraded installs.
   try { fs.rmSync(path.join(app.getPath('userData'), 'agent-server.json'), { force: true }); } catch { /* best-effort */ }
 

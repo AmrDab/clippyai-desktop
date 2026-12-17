@@ -197,6 +197,7 @@ contextBridge.exposeInMainWorld('clippy', {
   transcribeAudio: (wav: Uint8Array, initialPrompt?: string) =>
     ipcRenderer.invoke('transcribe-audio', wav, initialPrompt),
   sttStatus: () => ipcRenderer.invoke('stt-status'),
+  sttPrewarm: () => ipcRenderer.send('stt-prewarm'),
   // Voice input microphone chosen in Settings → Voice ('' = Automatic).
   getMicDevice: () => ipcRenderer.invoke('get-mic-device'),
   setMicDevice: (deviceId: string, label: string) => ipcRenderer.invoke('set-mic-device', deviceId, label),

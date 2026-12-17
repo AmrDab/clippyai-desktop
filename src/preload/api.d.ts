@@ -248,6 +248,8 @@ interface Window {
     onLiveControl?: (cb: (p: { action: 'start' | 'stop' | 'listen' | 'unlisten'; engine?: 'local' | 'gpt' }) => void) => void;
     onLiveCommand?: (cb: (ev: Record<string, unknown>) => void) => void;
     sttStatus?: () => Promise<{ ready: boolean; reason?: string }>;
+    /** Recording started: lets main warm the on-device Parakeet engine. */
+    sttPrewarm?: () => void;
     /** Voice input microphone chosen in Settings → Voice; deviceId '' = Automatic. */
     getMicDevice?: () => Promise<{ deviceId: string; label: string }>;
     setMicDevice?: (deviceId: string, label: string) => Promise<boolean>;

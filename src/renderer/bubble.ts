@@ -1284,6 +1284,7 @@ export class BubbleController {
     try { this.recorder.setMic((await window.clippy.getMicDevice?.()) ?? null); } catch { /* Automatic */ }
 
     try {
+      window.clippy.sttPrewarm?.();
       await this.recorder.start();
     } catch {
       // Recorder already emitted onError
