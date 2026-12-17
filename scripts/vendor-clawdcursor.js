@@ -217,9 +217,18 @@ function makeHelperUniversal(nativeSrc, appDest) {
     console.log(`ClawdCursor.app helpers rebuilt universal (arm64 + x86_64): ${BINS.join(', ')}`);
   } catch (err) {
     console.warn(`[warn] universal ClawdCursor.app build failed, keeping the build Mac's CPU only: ${err instanceof Error ? err.message : err}`);
+    return;
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+  // swift build leaves only the linker's ad-hoc signature, which codesign does not
+  // accept as signed nested code: electron-builder then fails sealing the bundle at
+  // ClawdCursorHost (its main executable). Sign the siblings, then the bundle.
+  // electron-builder re-signs all of it with the Developer ID afterwards.
+  for (const bin of BINS.filter((b) => b !== 'ClawdCursorHost')) {
+    execFileSync('codesign', ['--force', '--sign', '-', path.join(appDest, 'Contents', 'MacOS', bin)], { stdio: 'inherit' });
+  }
+  execFileSync('codesign', ['--force', '--sign', '-', appDest], { stdio: 'inherit' });
 }
 
 function main(platform = process.platform) {
