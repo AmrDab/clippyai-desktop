@@ -195,6 +195,33 @@ function addDarwinSharp(nodeModulesDest) {
   }
 }
 
+/**
+ * The global install builds native/ClawdCursor.app for the build Mac's CPU
+ * only, but one build run makes both the arm64 and x64 DMGs. Rebuild its four
+ * helpers from clawdcursor's own Swift sources as universal binaries (arm64 +
+ * x86_64) and put them in the copied .app. On failure the copy keeps the
+ * build Mac's CPU only, with a warning (Intel Macs then lack the helpers).
+ */
+function makeHelperUniversal(nativeSrc, appDest) {
+  const BINS = ['ClawdCursorHost', 'clawdcursor-helper', 'screenshot-helper', 'permission-check'];
+  if (!fs.existsSync(path.join(nativeSrc, 'Package.swift'))) {
+    console.warn('[warn] clawdcursor native sources not found: ClawdCursor.app stays single-CPU');
+    return;
+  }
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'clippy-clawd-native-'));
+  try {
+    for (const entry of ['Package.swift', 'Sources']) copyRecursive(path.join(nativeSrc, entry), path.join(tmp, entry));
+    execFileSync('swift', ['build', '-c', 'release', '--arch', 'arm64', '--arch', 'x86_64'], { cwd: tmp, stdio: 'inherit' });
+    const built = path.join(tmp, '.build', 'apple', 'Products', 'Release');
+    for (const bin of BINS) fs.copyFileSync(path.join(built, bin), path.join(appDest, 'Contents', 'MacOS', bin));
+    console.log(`ClawdCursor.app helpers rebuilt universal (arm64 + x86_64): ${BINS.join(', ')}`);
+  } catch (err) {
+    console.warn(`[warn] universal ClawdCursor.app build failed, keeping the build Mac's CPU only: ${err instanceof Error ? err.message : err}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 function main(platform = process.platform) {
   const SRC = sourceDir(platform);
   console.log('=== Vendoring ClawdCursor ===');
@@ -217,8 +244,10 @@ function main(platform = process.platform) {
     // when the global install built it (postinstall-native.js -> native/build.sh).
     copyRecursive(path.join(SRC, 'scripts', 'mac'), path.join(DEST, 'scripts', 'mac'));
     const helperApp = path.join(SRC, 'native', 'ClawdCursor.app');
-    if (fs.existsSync(helperApp)) copyRecursive(helperApp, path.join(DEST, 'native', 'ClawdCursor.app'));
-    else console.warn('[warn] native/ClawdCursor.app is not built in the global install (cd native && ./build.sh): screenshots, display and permission checks will not work');
+    if (fs.existsSync(helperApp)) {
+      copyRecursive(helperApp, path.join(DEST, 'native', 'ClawdCursor.app'));
+      makeHelperUniversal(path.join(SRC, 'native'), path.join(DEST, 'native', 'ClawdCursor.app'));
+    } else console.warn('[warn] native/ClawdCursor.app is not built in the global install (cd native && ./build.sh): screenshots, display and permission checks will not work');
   } else {
     for (const script of fs.readdirSync(path.join(SRC, 'scripts')).filter((f) => f.endsWith('.ps1'))) {
       copyFile(path.join(SRC, 'scripts', script), path.join(DEST, 'scripts', script));
