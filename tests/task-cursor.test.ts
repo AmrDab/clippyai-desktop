@@ -7,7 +7,7 @@ vi.mock('../src/main/logger', () => ({
   serializeErr: (e: unknown) => e,
 }));
 
-import { createTaskCursor, placeOn, anchorOffset, ANCHOR, SPRITE, pointsBefore, pointAfter, type Rect, type Pt, type CursorWindow } from '../src/main/task-cursor';
+import { createTaskCursor, toDipFor, placeOn, anchorOffset, ANCHOR, SPRITE, pointsBefore, pointAfter, type Rect, type Pt, type CursorWindow } from '../src/main/task-cursor';
 
 const WA: Rect = { x: 0, y: 0, width: 1920, height: 1040 };
 const SIZE = { width: 140, height: 110 };
@@ -175,8 +175,8 @@ describe('lifecycle', () => {
     expect(w.getBounds()).toEqual(HOME);
   });
 
-  it('non-win32: everything is a no-op', async () => {
-    const tc = make({ platform: 'darwin' }); const w = fakeWin(HOME);
+  it('linux: everything is a no-op', async () => {
+    const tc = make({ platform: 'linux' }); const w = fakeWin(HOME);
     tc.begin(w);
     expect(tc.isActive()).toBe(false);
     await tc.moveTo({ x: 400, y: 300 }); await tc.end();
@@ -343,5 +343,69 @@ describe('withCaptureProtection', () => {
     const tc = make(); const w = fakeWin(HOME);
     await tc.withCaptureProtection(async () => 1);
     expect(w.protection).toEqual([]);
+  });
+});
+
+describe('macOS', () => {
+  const HOME: Rect = { x: 1760, y: 920, width: 140, height: 110 };
+  const mac = () => make({ platform: 'darwin' });
+
+  it('toDip is the identity on darwin (points are DIP) and the converter elsewhere', () => {
+    const conv = vi.fn((p: Pt) => ({ x: p.x / 2, y: p.y / 2 }));
+    expect(toDipFor('darwin', conv)({ x: 800, y: 600 })).toEqual({ x: 800, y: 600 });
+    expect(conv).not.toHaveBeenCalled();
+    expect(toDipFor('win32', conv)({ x: 800, y: 600 })).toEqual({ x: 400, y: 300 });
+  });
+
+  it('flies to a point and glides home to the exact saved bounds', async () => {
+    const tc = mac(); const w = fakeWin(HOME);
+    tc.begin(w);
+    expect(tc.isActive()).toBe(true);
+    void tc.moveToPhysical({ x: 400, y: 300 }, 'mouse_click'); // global points: no scaling
+    await vi.advanceTimersByTimeAsync(500);
+    expect(w.getBounds()).toEqual(on(400, 300));
+    const e = tc.end();
+    await vi.advanceTimersByTimeAsync(500);
+    await e;
+    expect(w.getBounds()).toEqual(HOME);
+  });
+
+  it('a mouse tool call moves him, with pass-through around the action', async () => {
+    const tc = mac(); const w = fakeWin(HOME);
+    tc.begin(w);
+    const run = tc.aroundTool('mouse_click', { x: 400, y: 300 }, async () => ({ text: 'Clicked at (400,300)' }));
+    await vi.advanceTimersByTimeAsync(500);
+    await run;
+    expect(w.getBounds()).toEqual(on(400, 300));
+    expect(w.passThrough).toEqual([true, false]);
+  });
+
+  it('an AX smart_click receipt (bounds in points) moves him to the element centre', async () => {
+    const tc = mac(); const w = fakeWin(HOME);
+    tc.begin(w);
+    const result = { text: 'Clicked', receipt: { tool: 'smart_click', status: 'unverified', executed: true, evidence: { bounds: { x: 300, y: 200, width: 200, height: 100 } } } } as never;
+    const run = tc.aroundTool('smart_click', { target: 'Send' }, async () => result);
+    await vi.advanceTimersByTimeAsync(500);
+    await run;
+    expect(w.getBounds()).toEqual(on(400, 250));
+  });
+
+  it('hides him from his own captures only: protection on around the capture, off after', async () => {
+    const tc = mac(); const w = fakeWin(HOME);
+    tc.begin(w);
+    const seen: boolean[][] = [];
+    const p = tc.withCaptureProtection(async () => { seen.push([...w.protection]); return 7; });
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(p).resolves.toBe(7);
+    expect(seen[0]).toEqual([true]);
+    expect(w.protection).toEqual([true, false]);
+  });
+
+  it('outside a task he is not touched', async () => {
+    const tc = mac(); const w = fakeWin(HOME);
+    const cap = vi.fn(async () => 1);
+    await tc.withCaptureProtection(cap);
+    expect(w.protection).toEqual([]);
+    expect(cap).toHaveBeenCalled();
   });
 });

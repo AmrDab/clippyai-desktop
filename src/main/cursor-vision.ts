@@ -154,7 +154,7 @@ async function captureMac(region: { x: number; y: number; width: number; height:
     // fail we throw → captureCursorArea returns null → the model is told
     // it can't see the cursor area and asks the user to describe it.
     log.info('Screenshot.attempt', { via: 'captureScreen', source: 'cursor_vision', region });
-    const capVia = await captureScreen(tmp, region, { timeoutMs: 5000 });
+    const capVia = await taskCursor.withCaptureProtection(() => captureScreen(tmp, region, { timeoutMs: 5000 }));
     log.info('Screenshot.ok', { via: capVia.via, source: 'cursor_vision' });
     const bytes = fs.readFileSync(tmp);
     return bytes.toString('base64');

@@ -3,8 +3,14 @@
  *
  * His window flies to the screen spot of each action he takes (a click, a
  * drag, a typed field) and, when the task ends (done, failed or Stop), glides
- * back to EXACTLY where it started. Windows only; elsewhere every call is a
- * no-op.
+ * back to EXACTLY where it started. Windows and macOS; elsewhere every call is
+ * a no-op.
+ *
+ * Coordinates: Windows mouse tools and UIA bounds are physical pixels, converted
+ * with screen.screenToDipPoint. On macOS every action point (CGEvent clicks,
+ * AX bounds, Vision OCR boxes) is already a global point with a top-left
+ * origin, which is Electron's DIP space, so the conversion is the identity
+ * (screenToDipPoint is Windows-only in Electron).
  *
  * This is NOT the 0.24.9 behaviour of trailing the user's own mouse
  * (task-follow.ts explains why the owner hated that): he only moves to points
@@ -18,6 +24,7 @@
  * capture (withCaptureProtection), never for the whole task. On Windows 10
  * 2004+ Electron's setContentProtection uses WDA_EXCLUDEFROMCAPTURE (the
  * window is omitted, no black box; see electron.d.ts, setContentProtection).
+ * On macOS it sets NSWindow.sharingType = none for the same span.
  *
  * Lifecycle takes injected deps so it is unit-tested with fakes. Imports are
  * static (a lazy require('./x') cannot be resolved by the packaged app).
@@ -133,7 +140,7 @@ export function pointAfter(tool: string, result: ToolResult | undefined): Pt | n
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
 export function createTaskCursor(deps: TaskCursorDeps) {
-  const on = deps.platform === 'win32';
+  const on = deps.platform === 'win32' || deps.platform === 'darwin';
   let win: CursorWindow | null = null;
   let active = false;
   let home: Rect | null = null;
@@ -218,7 +225,7 @@ export function createTaskCursor(deps: TaskCursorDeps) {
     } catch { /* never fail a task over this */ }
   }
 
-  /** Same, for a physical-pixel point (what Windows mouse tools use). */
+  /** Same, for the point a tool reports: physical pixels on Windows, global points on macOS (see toDip). */
   async function moveToPhysical(p: Pt, tool = ''): Promise<void> {
     if (!active) return;
     let dip: Pt;
@@ -316,9 +323,14 @@ export function createTaskCursor(deps: TaskCursorDeps) {
 
 const log = createLogger('TaskCursor');
 
+/** Tool-reported point -> DIP: macOS points already are DIP; Windows physical pixels are converted. */
+export function toDipFor(platform: string, fromPhysical: (p: Pt) => Pt): (p: Pt) => Pt {
+  return platform === 'darwin' ? (p) => p : fromPhysical;
+}
+
 export const taskCursor = createTaskCursor({
   platform: process.platform,
-  toDip: (p) => screen.screenToDipPoint(p),
+  toDip: toDipFor(process.platform, (p) => screen.screenToDipPoint(p)),
   workAreaAt: (dip) => screen.getDisplayNearestPoint(dip).workArea,
   log,
   protectionSettleMs: 60,

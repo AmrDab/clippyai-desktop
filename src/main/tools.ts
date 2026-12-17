@@ -331,7 +331,7 @@ async function readScreen(params: Record<string, unknown>): Promise<ToolResult> 
   if (process.platform === 'darwin' && macBridge.isBridgeAvailable()) {
     try {
       if (mode === 'ocr') {
-        const result = await macBridge.ocrScreen({});
+        const result = await taskCursor.withCaptureProtection(() => macBridge.ocrScreen({}));
         return { text: JSON.stringify({ elements: result.elements, fullText: result.fullText }) };
       }
       const target = await macForegroundWindow();
@@ -1381,7 +1381,7 @@ export async function readForegroundText(timeoutMs: number): Promise<string> {
   // the user is on (never Clippy's own). '' on any failure (permission, bridge).
   if (process.platform === 'darwin' && macBridge.isBridgeAvailable()) {
     try {
-      const [target, ocr] = await Promise.all([macForegroundWindow(), macBridge.ocrScreen({})]);
+      const [target, ocr] = await Promise.all([macForegroundWindow(), taskCursor.withCaptureProtection(() => macBridge.ocrScreen({}))]);
       const b = target.bounds;
       return b && b.width > 0 && b.height > 0 ? ocrTextInBounds(ocr.elements, b) : (ocr.fullText ?? '');
     } catch (err) {
@@ -1457,7 +1457,7 @@ async function smartClick(params: Record<string, unknown>): Promise<ToolResult> 
         const m = ax.matches[0];
         try {
           await macBridge.a11yPress({ pid: m.pid, path: m.path });
-          return { text: `Clicked "${m.title || target}" via AX (role=${m.role})\n${outcomeLine('unverified', undefined, 'read_screen to check')}`, receipt: clicked('ax', { label: m.title || target, role: m.role }) };
+          return { text: `Clicked "${m.title || target}" via AX (role=${m.role})\n${outcomeLine('unverified', undefined, 'read_screen to check')}`, receipt: clicked('ax', { label: m.title || target, role: m.role, bounds: m.bounds }) };
         } catch (pressErr) {
           // AX-press failed (element gone, role doesn't expose AXPress, etc).
           // Fall through to OCR. Log so we see how often AX-find→AX-press
@@ -1478,7 +1478,7 @@ async function smartClick(params: Record<string, unknown>): Promise<ToolResult> 
 
       // Stage 2 — Vision OCR fallback
       log.info('smart_click: AX miss, falling back to OCR', { target });
-      const ocrRes = await macBridge.ocrScreen({});
+      const ocrRes = await taskCursor.withCaptureProtection(() => macBridge.ocrScreen({}));
       const match = matchOcrTarget(target, ocrRes.elements, fgBounds);
       if (match) {
         const cx = Math.round(match.element.x + match.element.width / 2);
@@ -1689,7 +1689,11 @@ async function smartType(params: Record<string, unknown>): Promise<ToolResult> {
         const m = ax.matches[0];
         try {
           await macBridge.a11ySetValue({ pid: m.pid, path: m.path, value: text });
-          return { text: `Typed ${text.length} chars into "${m.title || target}" via AX-set-value` };
+          return {
+            text: `Typed ${text.length} chars into "${m.title || target}" via AX-set-value`,
+            // bounds (global points) let the task cursor fly to the field.
+            receipt: makeReceipt('smart_type', 'unverified', true, { target, label: m.title || target, chars: text.length, bounds: m.bounds }, 'ax'),
+          };
         } catch (setErr) {
           // AX-set-value failed (element doesn't expose AXValue or is read-
           // only). Fall through to click+type so contenteditable-style
@@ -1987,7 +1991,7 @@ async function desktopScreenshot(params: Record<string, unknown> = {}): Promise<
       // flashes" claim conflated the shutter/thumbnail with the recording
       // indicator; -x + a direct file path avoid both.)
       log.info('Screenshot.attempt', { via: 'captureScreen', region: 'full', source: 'desktop_screenshot_tool' });
-      const capVia = await captureScreen(tmpPng, undefined, { timeoutMs: 8000 });
+      const capVia = await taskCursor.withCaptureProtection(() => captureScreen(tmpPng, undefined, { timeoutMs: 8000 }));
       log.info('Screenshot.ok', { via: capVia.via, source: 'desktop_screenshot_tool' });
     } catch (helperErr) {
       const kind = helperErr instanceof HelperError ? helperErr.kind : 'unknown';
@@ -2037,7 +2041,7 @@ async function ocrReadScreen(): Promise<ToolResult> {
   // parsing. Coordinates are top-left origin in points (no flip).
   if (process.platform === 'darwin' && macBridge.isBridgeAvailable()) {
     try {
-      const result = await macBridge.ocrScreen({});
+      const result = await taskCursor.withCaptureProtection(() => macBridge.ocrScreen({}));
       return { text: JSON.stringify({ elements: result.elements, fullText: result.fullText }) };
     } catch (err) {
       if (err instanceof macBridge.BridgeError) {
