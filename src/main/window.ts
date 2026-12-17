@@ -393,6 +393,8 @@ export function createWindow(): BrowserWindow {
     // and updates hung forever waiting for a quit that the window refused.
     if (quitState.isQuitting()) return;
     e.preventDefault();
+    // Mac 0.24.21: Clippy hid himself seconds after showing; this says whether a close did it.
+    log.info('Window.close → hide', { bounds: win.getBounds(), focused: win.isFocused() });
     win.hide();
   });
 
