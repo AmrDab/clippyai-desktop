@@ -13,7 +13,7 @@ import { isOpenAiKeyPresent, getSttEngine } from './license';
 // Static import (bundle-anchor rule) — the on-device Apple Speech engine.
 import * as macBridge from './mac-bridge-native';
 import { cleanTranscript, wavStats, whisperAudioCtx } from './voice-gate';
-// Static import (bundle-anchor rule) — on-device Parakeet (utilityProcess), Windows.
+// Static import (bundle-anchor rule) — on-device Parakeet (utilityProcess), Windows + macOS.
 import * as parakeet from './parakeet';
 
 const log = createLogger('STT');
@@ -105,6 +105,7 @@ export function isSttReady(): { ready: boolean; reason?: string } {
           reason: 'Voice engine is set to OpenAI but no key is configured — add one in Settings → Voice, or switch the engine back to Apple (on-device).',
         };
       }
+      if (parakeet.isReady()) return { ready: true }; // on-device model downloaded + verified
       if (macBridge.isBridgeAvailable()) return { ready: true };
       if (cloudReady) return { ready: true }; // bridge missing → cloud still works
       return {
@@ -157,10 +158,13 @@ async function transcribeRaw(
 ): Promise<TranscribeResult> {
   // Windows: Parakeet once its model is downloaded + verified. Any failure
   // falls through to whisper for this clip.
-  if (WHISPER_NATIVE && parakeet.isReady()) {
+  // macOS: same, ahead of Apple Speech (the bridge can hang). It is on-device,
+  // so a failure falls through to Apple Speech and never to a cloud upload by
+  // itself; an explicit 'openai' engine choice is respected and skips it.
+  if ((WHISPER_NATIVE || (process.platform === 'darwin' && getSttEngine() !== 'openai')) && parakeet.isReady()) {
     const r = await parakeet.transcribe(wavBuffer);
     if (r.ok) return r;
-    log.warn('STT.parakeet failed, falling back to whisper', { error: r.error });
+    log.warn('STT.parakeet failed, falling back', { error: r.error });
   }
 
   const ready = isSttReady();

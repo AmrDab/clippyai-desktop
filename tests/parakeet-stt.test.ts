@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 /**
- * Engine choice on Windows: Parakeet when its model is verified-ready,
+ * Engine choice on Windows and macOS: Parakeet when its model is verified-ready,
  * whisper-cli otherwise and whenever Parakeet fails. Nothing is spawned:
  * whisper's child process and the Parakeet engine are faked.
  */
@@ -11,6 +11,10 @@ const state = vi.hoisted(() => ({
   parakeet: { ok: true, text: 'hello from parakeet' } as { ok: boolean; text?: string; error?: string },
   parakeetCalls: 0,
   whisperCalls: 0,
+  engine: 'apple' as string,
+  bridge: true,
+  bridgeCalls: 0,
+  openaiCalls: 0,
 }));
 
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '' } }));
@@ -18,9 +22,14 @@ vi.mock('../src/main/logger', () => ({
   createLogger: () => ({ info() {}, warn() {}, error() {}, debug() {} }),
   serializeErr: (e: unknown) => e,
 }));
-vi.mock('../src/main/license', () => ({ isOpenAiKeyPresent: () => false, getSttEngine: () => 'apple' }));
-vi.mock('../src/main/mac-bridge-native', () => ({ isBridgeAvailable: () => false, transcribe: vi.fn() }));
-vi.mock('../src/main/openai-voice', () => ({ transcribeWithOpenAi: vi.fn() }));
+vi.mock('../src/main/license', () => ({ isOpenAiKeyPresent: () => false, getSttEngine: () => state.engine }));
+vi.mock('../src/main/mac-bridge-native', () => ({
+  isBridgeAvailable: () => state.bridge,
+  transcribe: async () => { state.bridgeCalls++; return { text: 'hello from apple' }; },
+}));
+vi.mock('../src/main/openai-voice', () => ({
+  transcribeWithOpenAi: async () => { state.openaiCalls++; return { ok: true, text: 'hello from openai' }; },
+}));
 vi.mock('../src/main/parakeet', () => ({
   isReady: () => state.ready,
   transcribe: async () => { state.parakeetCalls++; return state.parakeet; },
@@ -86,5 +95,66 @@ describe('STT engine choice (Windows)', () => {
     expect(r.text).toBe('hello from whisper');
     expect(state.parakeetCalls).toBe(1);
     expect(state.whisperCalls).toBe(1);
+  });
+});
+
+describe('STT engine choice (macOS)', () => {
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    state.ready = true;
+    state.parakeet = { ok: true, text: 'hello from parakeet' };
+    state.parakeetCalls = 0;
+    state.whisperCalls = 0;
+    state.engine = 'apple';
+    state.bridge = true;
+    state.bridgeCalls = 0;
+    state.openaiCalls = 0;
+    vi.resetModules();
+  });
+
+  it('uses Parakeet when its model is ready, ahead of Apple Speech', async () => {
+    const { transcribeWav } = await import('../src/main/stt');
+    const r = await transcribeWav(loudWav());
+    expect(r.text).toBe('hello from parakeet');
+    expect(state.bridgeCalls).toBe(0);
+    expect(state.whisperCalls).toBe(0);
+  });
+
+  it('uses Apple Speech while the model is not ready', async () => {
+    state.ready = false;
+    const { transcribeWav } = await import('../src/main/stt');
+    const r = await transcribeWav(loudWav());
+    expect(r.text).toBe('hello from apple');
+    expect(state.parakeetCalls).toBe(0);
+  });
+
+  it('falls back to Apple Speech for the clip when Parakeet fails, never to whisper-cli', async () => {
+    state.parakeet = { ok: false, error: 'addon missing' };
+    const { transcribeWav } = await import('../src/main/stt');
+    const r = await transcribeWav(loudWav());
+    expect(r.text).toBe('hello from apple');
+    expect(state.parakeetCalls).toBe(1);
+    expect(state.whisperCalls).toBe(0);
+    expect(state.openaiCalls).toBe(0);
+  });
+
+  it('keeps an explicit OpenAI engine choice: no Parakeet', async () => {
+    state.engine = 'openai';
+    vi.doMock('../src/main/license', () => ({ isOpenAiKeyPresent: () => true, getSttEngine: () => state.engine }));
+    const { transcribeWav } = await import('../src/main/stt');
+    const r = await transcribeWav(loudWav());
+    expect(r.text).toBe('hello from openai');
+    expect(state.parakeetCalls).toBe(0);
+    vi.doUnmock('../src/main/license');
+  });
+
+  it('reports ready from Parakeet alone when the bridge is missing and there is no key', async () => {
+    state.bridge = false;
+    const { isSttReady } = await import('../src/main/stt');
+    expect(isSttReady().ready).toBe(true);
+    state.ready = false;
+    vi.resetModules();
+    const again = await import('../src/main/stt');
+    expect(again.isSttReady().ready).toBe(false);
   });
 });

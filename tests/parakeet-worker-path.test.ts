@@ -3,7 +3,7 @@ import path from 'path';
 
 vi.mock('electron', () => ({ app: { getAppPath: () => 'C:/Apps/ClippyAI/resources/app.asar' }, utilityProcess: { fork: vi.fn() } }));
 vi.mock('../src/main/logger', () => ({ createLogger: () => ({ info() {}, warn() {}, debug() {}, error() {} }), serializeErr: (e: unknown) => e }));
-vi.mock('../src/main/parakeet-model', () => ({ isModelReady: () => false, modelDir: () => '' }));
+vi.mock('../src/main/parakeet-model', () => ({ isModelReady: () => false, modelDir: () => '', parakeetSupported: () => true }));
 
 import { workerPath } from '../src/main/parakeet';
 

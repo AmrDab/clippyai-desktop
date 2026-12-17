@@ -68,6 +68,8 @@ win:
     - "!**/node_modules/harper.js/dist/{binaryInlined.js,slimBinaryInlined.js,slimBinary.js,harper_wasm_slim_bg.wasm}"
   # sherpa-onnx (Parakeet speech engine, run by the utilityProcess): the
   # addon and the onnxruntime/sherpa DLLs next to it must be real files.
+  # (The sherpa-onnx-{darwin,linux}-* exclude above is per platform: the mac
+  # section below keeps the darwin packages and drops win/linux instead.)
   asarUnpack:
     - "**/node_modules/sherpa-onnx-node/**"
     - "**/node_modules/sherpa-onnx-win-*/**"
@@ -115,6 +117,18 @@ mac:
       arch:
         - arm64
         - x64
+  # Mac-only trims (merged with the top-level `files` list). The two positive
+  # patterns are REQUIRED here for the same reason as under win:. One mac run
+  # builds both arch DMGs, so BOTH sherpa-onnx-darwin-arm64 and -x64 stay in;
+  # only the win/linux packages go. The build Mac must have both installed
+  # (npm installs only the one matching its own CPU):
+  #   npm i --no-save sherpa-onnx-darwin-x64@2.0.4 sherpa-onnx-darwin-arm64@2.0.4 --force
+  # (sharp/libvips for the x64 DMG: see scripts/vendor-clawdcursor.js.)
+  files:
+    - out/**/*
+    - assets/**/*
+    - "!assets/agents/**"
+    - "!**/node_modules/sherpa-onnx-{win,linux}-*/**"
   hardenedRuntime: true
   gatekeeperAssess: false       # we run our own assess after stapling
   entitlements: build/entitlements.mac.plist
@@ -147,6 +161,12 @@ mac:
     # dlopen refuses it ("different Team IDs"). Mac test 0.24.3 check c.
     - "**/node_modules/keytar/**"
     - "**/node_modules/@img/**"
+    # Parakeet speech engine (utilityProcess): sherpa-onnx-node's addon.js
+    # require()s sherpa-onnx-darwin-<arch>, whose .node links the sibling
+    # .dylibs. Real files outside the asar, signed with our team ID (library
+    # validation is on, see build/entitlements.mac.plist).
+    - "**/node_modules/sherpa-onnx-node/**"
+    - "**/node_modules/sherpa-onnx-darwin-*/**"
   # macOS-only resources (merged with the top-level extraResources).
   extraResources:
     # Tray icon (nativeImage can't be relied on to read icon.ico on macOS) — src/main/app-icon.ts.

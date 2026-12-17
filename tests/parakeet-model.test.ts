@@ -16,7 +16,7 @@ vi.mock('../src/main/logger', () => ({
   serializeErr: (e: unknown) => ({ error: String(e) }),
 }));
 
-import { ensureModel, isModelReady, getModelStatus, type ModelFile } from '../src/main/parakeet-model';
+import { ensureModel, isModelReady, getModelStatus, parakeetSupported, startBackgroundDownload, type ModelFile } from '../src/main/parakeet-model';
 
 const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
 const A = Buffer.from('a'.repeat(1000));
@@ -128,5 +128,28 @@ describe('parakeet model downloader', () => {
     expect(await ensureModel(deps({ freeBytes: async () => 100 * 1024 ** 2 }))).toBe(false);
     expect(requests).toHaveLength(0);
     expect(getModelStatus().state).toBe('low-disk');
+  });
+});
+
+describe('platforms', () => {
+  it('runs on Windows and macOS only', () => {
+    expect(parakeetSupported('win32')).toBe(true);
+    expect(parakeetSupported('darwin')).toBe(true);
+    expect(parakeetSupported('linux')).toBe(false);
+  });
+
+  it('schedules the background download on macOS at the same delay, and not on Linux', () => {
+    vi.useFakeTimers();
+    try {
+      // the real model is not in the test userData folder, so the download would start after the delay
+      startBackgroundDownload('linux');
+      expect(getModelStatus().state).not.toBe('waiting');
+      startBackgroundDownload('darwin');
+      expect(getModelStatus().state).toBe('waiting');
+      expect(vi.getTimerCount()).toBe(1);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
   });
 });

@@ -31,6 +31,11 @@ const MIN_FREE_BYTES = 1.5 * 1024 ** 3;
 const MAX_ATTEMPTS = 4;
 const BACKOFF_MS = [30_000, 120_000, 300_000];
 
+/** Platforms with a bundled sherpa-onnx addon (see electron-builder.yml). */
+export function parakeetSupported(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32' || platform === 'darwin';
+}
+
 export function modelDir(): string {
   return path.join(app.getPath('userData'), 'models', 'parakeet-tdt-0.6b-v3-int8');
 }
@@ -186,15 +191,15 @@ export function ensureModel(overrides: Partial<DownloadDeps> = {}): Promise<bool
   return inFlight;
 }
 
-/** Called once at app ready (Windows): after a short delay, fetch the model
+/** Called once at app ready (Windows, macOS): after a short delay, fetch the model
  *  if it is missing. Does nothing when it is already there. */
-export function startBackgroundDownload(): void {
-  if (process.platform !== 'win32' || isModelReady()) {
+export function startBackgroundDownload(platform: NodeJS.Platform = process.platform, delayMs: number = START_DELAY_MS): void {
+  if (!parakeetSupported(platform) || isModelReady()) {
     if (isModelReady()) status = { ...status, state: 'ready', downloadedBytes: status.totalBytes };
     return;
   }
   status = { ...status, state: 'waiting' };
   setTimeout(() => {
     void ensureModel().catch((err) => log.warn('Parakeet model download crashed', serializeErr(err)));
-  }, START_DELAY_MS).unref();
+  }, delayMs).unref();
 }

@@ -2,7 +2,7 @@ import { app, utilityProcess, type UtilityProcess } from 'electron';
 import os from 'os';
 import path from 'path';
 import { createLogger, serializeErr } from './logger';
-import { isModelReady, modelDir } from './parakeet-model';
+import { isModelReady, modelDir, parakeetSupported } from './parakeet-model';
 
 const log = createLogger('Parakeet');
 
@@ -24,8 +24,8 @@ let idleTimer: NodeJS.Timeout | null = null;
 let nextId = 1;
 const pending = new Map<number, (m: { text?: string; error?: string }) => void>();
 
-export function isReady(): boolean {
-  return process.platform === 'win32' && isModelReady();
+export function isReady(platform: NodeJS.Platform = process.platform): boolean {
+  return parakeetSupported(platform) && isModelReady();
 }
 
 function unload(reason: string): void {
