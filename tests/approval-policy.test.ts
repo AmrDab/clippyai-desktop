@@ -203,6 +203,13 @@ describe('needsApproval — quitting the app the user named', () => {
     expect(kill({ name: 'chrome' }, { requestText: 'close the google tab', killTargets: [{ name: 'chrome', description: 'Google Chrome' }] })).toBe(true);
     expect(kill({ name: 'notepad' }, { requestText: 'quit spotify and save the note', killTargets: [{ name: 'notepad' }] })).toBe(true);
   });
+  it('naming the app without asking to quit it still asks (owner run: "open paint and draw" killed Paint)', () => {
+    const paint = [{ name: 'mspaint', window: 'Untitled - Paint', description: 'Paint' }];
+    expect(kill({ procPid: 58504 }, { requestText: 'open paint an ddraw a stickfigure', killTargets: paint })).toBe(true);
+    expect(kill({ name: 'mspaint' }, { requestText: 'draw a cat in paint', killTargets: paint })).toBe(true);
+    expect(kill({ name: 'mspaint' }, { requestText: 'restart paint', killTargets: paint })).toBe(false);
+    expect(sh('Stop-Process -Name notepad -Force', 'open notepad and type hello')).toBe(true);
+  });
   it('a window title is content, not a name: a browser tab never names the app', () => {
     const tab = [{ name: 'chrome', window: 'Designcenter docs - Google Chrome', description: 'Google Chrome' }];
     expect(kill({ window: 'designcenter' }, { requestText: req, killTargets: tab })).toBe(true);

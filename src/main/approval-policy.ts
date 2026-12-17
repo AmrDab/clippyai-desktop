@@ -25,7 +25,8 @@
  * app, not a protected process, and its process name or exe description must
  * contain a word of the request (never its window title: that's content). A PID
  * or name the user did not name, a match across several apps, or a resolve that
- * found nothing or failed, still asks.
+ * found nothing or failed, still asks. The request must also ask to quit
+ * (QUIT_VERB): "open paint and draw" names Paint but never lets Clippy close it.
  *
  * Pure + dependency-light so each branch is unit-tested (tests/approval-policy.test.ts).
  */
@@ -301,6 +302,9 @@ function namedInRequest(appWords: Set<string>, label: string | undefined): boole
   return appWords.has(ws.join('')) || ws.some((w) => w.length >= 3 && appWords.has(w));
 }
 
+/** The user's message asks to end something: "open paint" names Paint, it does not ask to close it. */
+const QUIT_VERB = /\b(?:quit|close|kill|exit|stop|terminate|shut|restart|end\s+task)\b/i;
+
 /**
  * The exception: every target is the same, unprotected app, and the user
  * named it by process name or exe description ("Designcenter NX" for ugraf).
@@ -308,7 +312,7 @@ function namedInRequest(appWords: Set<string>, label: string | undefined): boole
  * "quit designcenter" must not end Chrome showing a "Designcenter" page.
  */
 export function isNamedAppQuit(requestText: string | undefined, targets: KillTarget[] | null | undefined): boolean {
-  if (!requestText || !targets || targets.length === 0) return false;
+  if (!requestText || !QUIT_VERB.test(requestText) || !targets || targets.length === 0) return false;
   const names = new Set(targets.map((t) => stripExe(String(t.name ?? '')).toLowerCase()));
   if (names.size !== 1) return false;
   const [name] = names;
@@ -322,7 +326,7 @@ export function isNamedAppQuit(requestText: string | undefined, targets: KillTar
  * the request, and no word of it is a protected process.
  */
 function shellQuitNamed(requestText: string | undefined, app: string): boolean {
-  if (!requestText) return false;
+  if (!requestText || !QUIT_VERB.test(requestText)) return false;
   const ws = wordsOf(stripExe(app));
   if (ws.length === 0 || ws.some((w) => PROTECTED_PROCESSES.has(w))) return false;
   // Vendor words don't count ("Google Chrome" is named by "chrome").
