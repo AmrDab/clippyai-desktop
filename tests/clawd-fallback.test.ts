@@ -298,3 +298,32 @@ describe('lifecycle over stdio', () => {
     expect(m.clawdState().state).toBe('available');
   });
 });
+
+describe('macOS', () => {
+  const res = '/Applications/ClippyAI.app/Contents/Resources';
+  const launcher = `${res}/clawdcursor/clippy-launch.js`;
+
+  it('packaged: the bundled copy under Contents/Resources is the source, ahead of a global install', async () => {
+    const { resolveClawdBundle } = await load();
+    expect(resolveClawdBundle({ isPackaged: true, resourcesPath: res, appPath: '/x', exists: (p) => p.replace(/\\/g, '/') === launcher })).not.toBeNull();
+    state.globalBin = '/opt/homebrew/bin/clawdcursor';
+    withBundle();
+    const m = await load();
+    expect(m.clawdState().source).toBe('bundled');
+  });
+
+  it('no bundle: the global install is still the fallback', async () => {
+    const { resolveClawdBundle } = await load();
+    expect(resolveClawdBundle({ isPackaged: true, resourcesPath: res, appPath: '/x', exists: () => false })).toBeNull();
+  });
+
+  it('starts the bundle with the app executable as Node and the sh silent pill', async () => {
+    const { clawdSpawn, clawdHostEnv } = await load();
+    const hostEnv = clawdHostEnv('darwin', 77);
+    expect(JSON.parse(hostEnv.CLAWD_PILL_CMD)).toEqual(['/bin/sh', '-c', 'cat >/dev/null']);
+    const spec = clawdSpawn({ kind: 'bundled', launcher }, '/Applications/ClippyAI.app/Contents/MacOS/ClippyAI', { PATH: '/usr/bin' }, hostEnv);
+    expect(spec.command).toBe('/Applications/ClippyAI.app/Contents/MacOS/ClippyAI');
+    expect(spec.args).toEqual([launcher, 'mcp']);
+    expect(spec.env).toMatchObject({ ELECTRON_RUN_AS_NODE: '1', CLAWDCURSOR_CONSENT: 'true', CLAWD_OWN_UI_PIDS: '77' });
+  });
+});

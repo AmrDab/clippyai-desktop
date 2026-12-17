@@ -12,6 +12,9 @@ const vendor = createRequire(import.meta.url)('../scripts/vendor-clawdcursor.js'
   LAUNCHER: string;
   dependencyClosure(nodeModules: string, roots: string[]): string[];
   isOtherPlatform(name: string): boolean;
+  isForeignNative(name: string, platform?: string): boolean;
+  missingDarwinSharp(has: (name: string) => boolean): string[];
+  DARWIN_SHARP: string[];
   isSkippedFile(fileName: string): boolean;
 };
 
@@ -98,5 +101,27 @@ describe('launcher', () => {
     fs.writeFileSync(launcher, vendor.LAUNCHER);
     const out = execFileSync(process.execPath, [launcher, 'mcp', '--help'], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8' });
     expect(JSON.parse(out)).toEqual({ argv: [cli, 'mcp', '--help'], leaked: null });
+  });
+});
+
+describe('macOS copy', () => {
+  it('keeps the darwin natives of both CPUs and drops win32, linux and wasm', () => {
+    for (const name of ['@img/sharp-darwin-arm64', '@img/sharp-darwin-x64', '@img/sharp-libvips-darwin-arm64', '@img/sharp-libvips-darwin-x64', '@nut-tree-fork/libnut-darwin', '@img/colour', 'sharp', '@nut-tree-fork/libnut']) {
+      expect(vendor.isForeignNative(name, 'darwin'), name).toBe(false);
+    }
+    for (const name of ['@img/sharp-win32-x64', '@img/sharp-libvips-linux-x64', '@img/sharp-linuxmusl-arm64', '@img/sharp-wasm32', '@nut-tree-fork/libnut-win32', '@nut-tree-fork/libnut-linux']) {
+      expect(vendor.isForeignNative(name, 'darwin'), name).toBe(true);
+    }
+  });
+
+  it('the Windows rules are unchanged', () => {
+    for (const name of ['@img/sharp-darwin-x64', '@nut-tree-fork/libnut-darwin', '@img/sharp-wasm32']) expect(vendor.isForeignNative(name, 'win32'), name).toBe(true);
+    for (const name of ['@img/sharp-win32-x64', '@nut-tree-fork/libnut-win32']) expect(vendor.isForeignNative(name, 'win32'), name).toBe(false);
+  });
+
+  it('asks npm only for the sharp packages the global copy lacks (arm64 build Mac: the x64 pair)', () => {
+    const has = new Set(['@img/sharp-darwin-arm64', '@img/sharp-libvips-darwin-arm64']);
+    expect(vendor.missingDarwinSharp((n) => has.has(n))).toEqual(['@img/sharp-darwin-x64@0.35.6', '@img/sharp-libvips-darwin-x64@1.3.5']);
+    expect(vendor.missingDarwinSharp(() => true)).toEqual([]);
   });
 });

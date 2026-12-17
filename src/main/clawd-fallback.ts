@@ -5,11 +5,11 @@
  * TIMEOUT, BRIDGE_DEAD), retry the equivalent clawdcursor tool.
  *
  * Where clawdcursor comes from:
- *   - Windows installer: resources/clawdcursor (scripts/vendor-clawdcursor.js),
- *     run by Clippy's own executable under ELECTRON_RUN_AS_NODE. The user
- *     installs nothing.
+ *   - Windows installer and macOS app: resources/clawdcursor
+ *     (scripts/vendor-clawdcursor.js), run by Clippy's own executable under
+ *     ELECTRON_RUN_AS_NODE. The user installs nothing.
  *   - Dev: <repo>/vendor/clawdcursor (npm run vendor).
- *   - No bundled copy (macOS): a global install on PATH, when there is one.
+ *   - No bundled copy (an older Mac build): a global install on PATH, when there is one.
  *   None of these: this module stays disabled and Clippy runs without it.
  *
  * Transport: MCP over stdio (`clawdcursor mcp`, the granular surface where

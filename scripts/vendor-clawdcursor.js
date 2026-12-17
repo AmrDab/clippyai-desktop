@@ -1,30 +1,41 @@
 /**
  * Copies clawdcursor's runtime into ./vendor/clawdcursor so electron-builder
- * can ship it inside the Windows installer (resources/clawdcursor).
+ * can ship it inside the Windows installer and the macOS app
+ * (resources/clawdcursor).
  *
  * This runs at build time. At runtime Clippy starts the copy with its own
  * executable: `ClippyAI.exe clippy-launch.js mcp` under ELECTRON_RUN_AS_NODE
  * (src/main/clawd-fallback.ts), so the user needs neither Node nor npm.
+ *
+ * macOS: the source is `npm root -g`/clawdcursor, and the copy keeps the darwin
+ * natives of BOTH arm64 and x64 (one build run makes both DMGs). The global
+ * copy only has the arm64 sharp binaries when it was installed on an Apple
+ * Silicon Mac; the x64 ones are fetched into a temp folder here
+ * (npm i --no-save --force --ignore-scripts, so `npm` must be on PATH and
+ * online). The app's own sharp 0.34.5 needs its x64 copies on the build Mac:
+ *   npm i --no-save --force @img/sharp-darwin-x64@0.34.5 @img/sharp-libvips-darwin-x64@1.2.4 sherpa-onnx-darwin-x64@2.0.4
+ * (an unpinned install pulls sharp 0.35.6: a mismatch).
  *
  * Only what runs is copied: package.json, dist/, the PowerShell helpers and
  * the node_modules packages dist/surface/cli.js loads (it is one esbuild
  * bundle; the rest of clawdcursor's node_modules is already inside it).
  */
 
-// macOS: different strategy (local install copy, else guides-only bundle).
-if (process.platform === 'darwin' && require.main === module) {
-  require('./vendor-clawdcursor-mac.js');
-  return;
-}
-
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 // The version Clippy's fallback is written against (tool names, arguments,
 // the `mcp` mode). Any other global install is refused, never copied.
 const CLAWDCURSOR_VERSION = '2.5.0';
 
-const SRC = path.resolve(process.env.APPDATA || '', 'npm', 'node_modules', 'clawdcursor');
+/** Where the global clawdcursor lives: %APPDATA%\npm on Windows, `npm root -g` on macOS. */
+function sourceDir(platform = process.platform) {
+  if (platform === 'darwin') {
+    return path.join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), 'clawdcursor');
+  }
+  return path.resolve(process.env.APPDATA || '', 'npm', 'node_modules', 'clawdcursor');
+}
 const DEST = path.resolve(__dirname, '..', 'vendor', 'clawdcursor');
 
 // The packages cli.js loads from node_modules; their dependencies follow.
@@ -68,6 +79,30 @@ function isSkippedFile(fileName) {
 function isOtherPlatform(name) {
   if (/^@nut-tree-fork\/libnut-(darwin|linux)$/.test(name)) return true;
   return /^@img\/sharp-/.test(name) && !/-win32-x64$/.test(name);
+}
+
+/**
+ * Natives to leave out of the copy for a platform. The Windows build keeps
+ * win32-x64 only; the macOS build keeps darwin arm64 AND x64 (and the
+ * architecture-neutral libnut-darwin), and drops win32/linux/wasm.
+ */
+function isForeignNative(name, platform = process.platform) {
+  if (platform !== 'darwin') return isOtherPlatform(name);
+  if (/^@nut-tree-fork\/libnut-(win32|linux)$/.test(name)) return true;
+  return /^@img\/sharp(-libvips)?-/.test(name) && !/-darwin-(arm64|x64)$/.test(name);
+}
+
+/** The darwin natives the app needs for both CPUs, pinned to the versions of clawdcursor 2.5.0's sharp. */
+const DARWIN_SHARP = [
+  '@img/sharp-darwin-arm64@0.35.6',
+  '@img/sharp-libvips-darwin-arm64@1.3.5',
+  '@img/sharp-darwin-x64@0.35.6',
+  '@img/sharp-libvips-darwin-x64@1.3.5',
+];
+
+/** The packages of DARWIN_SHARP that a copy lacks, as npm specs. */
+function missingDarwinSharp(has) {
+  return DARWIN_SHARP.filter((spec) => !has(spec.slice(0, spec.lastIndexOf('@'))));
 }
 
 /**
@@ -143,7 +178,25 @@ function cleanDest() {
   }
 }
 
-function main() {
+/** Install the missing darwin sharp packages into a temp folder and copy them in. */
+function addDarwinSharp(nodeModulesDest) {
+  const missing = missingDarwinSharp((name) => fs.existsSync(path.join(nodeModulesDest, name, 'package.json')));
+  if (!missing.length) return;
+  console.log(`Fetching for the other CPU: ${missing.join(' ')}`);
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'clippy-sharp-'));
+  try {
+    execFileSync('npm', ['i', '--no-save', '--force', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', tmp, ...missing], { stdio: 'inherit' });
+    for (const spec of missing) {
+      const name = spec.slice(0, spec.lastIndexOf('@'));
+      copyRecursive(path.join(tmp, 'node_modules', name), path.join(nodeModulesDest, name));
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function main(platform = process.platform) {
+  const SRC = sourceDir(platform);
   console.log('=== Vendoring ClawdCursor ===');
   console.log(`Source: ${SRC}`);
   console.log(`Dest:   ${DEST}`);
@@ -159,14 +212,24 @@ function main() {
   cleanDest();
   copyFile(srcPkg, path.join(DEST, 'package.json'));
   copyRecursive(path.join(SRC, 'dist'), path.join(DEST, 'dist'));
-  for (const script of fs.readdirSync(path.join(SRC, 'scripts')).filter((f) => f.endsWith('.ps1'))) {
-    copyFile(path.join(SRC, 'scripts', script), path.join(DEST, 'scripts', script));
+  if (platform === 'darwin') {
+    // The AppleScript/JXA/Swift helpers dist/ runs, and the native helper app
+    // when the global install built it (postinstall-native.js -> native/build.sh).
+    copyRecursive(path.join(SRC, 'scripts', 'mac'), path.join(DEST, 'scripts', 'mac'));
+    const helperApp = path.join(SRC, 'native', 'ClawdCursor.app');
+    if (fs.existsSync(helperApp)) copyRecursive(helperApp, path.join(DEST, 'native', 'ClawdCursor.app'));
+    else console.warn('[warn] native/ClawdCursor.app is not built in the global install (cd native && ./build.sh): screenshots, display and permission checks will not work');
+  } else {
+    for (const script of fs.readdirSync(path.join(SRC, 'scripts')).filter((f) => f.endsWith('.ps1'))) {
+      copyFile(path.join(SRC, 'scripts', script), path.join(DEST, 'scripts', script));
+    }
   }
   const nodeModules = path.join(SRC, 'node_modules');
-  const packages = dependencyClosure(nodeModules, RUNTIME_DEPS);
+  const packages = dependencyClosure(nodeModules, RUNTIME_DEPS, (name) => isForeignNative(name, platform));
   for (const pkg of packages) {
     copyRecursive(path.join(nodeModules, pkg), path.join(DEST, 'node_modules', pkg));
   }
+  if (platform === 'darwin') addDarwinSharp(path.join(DEST, 'node_modules'));
   fs.writeFileSync(path.join(DEST, 'clippy-launch.js'), LAUNCHER);
   totalFiles++;
   totalSize += Buffer.byteLength(LAUNCHER);
@@ -178,4 +241,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { CLAWDCURSOR_VERSION, LAUNCHER, dependencyClosure, isOtherPlatform, isSkippedFile };
+module.exports = { CLAWDCURSOR_VERSION, LAUNCHER, DARWIN_SHARP, dependencyClosure, isOtherPlatform, isForeignNative, isSkippedFile, missingDarwinSharp, main };

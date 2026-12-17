@@ -97,6 +97,7 @@ win:
     # .dll files are not signed (signDlls is off), same as whisper's DLLs.
     - from: vendor/clawdcursor
       to: clawdcursor
+    # (The mac section below ships the same folder.)
     # The "hey clippy" keyboard monitor (native/clippy-input-monitor-win) is
     # not shipped on Windows since 0.24.16: the wake phrase is macOS-only
     # (#46). To bring it back, copy it as a folder + filter like whisper above
@@ -178,6 +179,18 @@ mac:
       filter:
         - "whisper-cli"
         - "*.dylib"
+    # clawdcursor 2.5.0, the Tier-5 fallback: same folder and launcher as on
+    # Windows (scripts/vendor-clawdcursor.js builds it on the Mac too, with the
+    # darwin natives of both CPUs). src/main/clawd-fallback.ts runs it from
+    # Contents/Resources/clawdcursor with the app's own executable under
+    # ELECTRON_RUN_AS_NODE (the RunAsNode fuse is on). Code signing: electron-
+    # builder's mac signing walks the whole bundle, so the .node/.dylib files
+    # (sharp, libvips, libnut) and the nested native/ClawdCursor.app are signed
+    # with our team ID like the onnxruntime addons, and library validation passes
+    # with the entitlements below; no mac.binaries entry is needed. The Electron-
+    # as-Node child inherits allow-jit / allow-unsigned-executable-memory.
+    - from: vendor/clawdcursor
+      to: clawdcursor
     # Swift helpers built by `npm run build-native` (universal arm64+x86_64).
     # Resolved via process.resourcesPath in src/main/screenshot-helper.ts and
     # src/main/mac-bridge-native.ts; signed with the parent .app.
