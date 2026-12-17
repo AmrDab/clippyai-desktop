@@ -50,6 +50,7 @@ import path from 'path';
 import os from 'os';
 import { createLogger } from './logger';
 import { captureScreen } from './screenshot-helper';
+import { taskCursor } from './task-cursor';
 
 const execFileAsync = promisify(execFile);
 const log = createLogger('CursorVision');
@@ -186,10 +187,10 @@ async function captureWindows(region: { x: number; y: number; width: number; hei
     $bmp.Dispose()
   `.trim();
   try {
-    await execFileAsync('powershell.exe', [
+    await taskCursor.withCaptureProtection(() => execFileAsync('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-Command', script,
-    ], { timeout: 8000 });
+    ], { timeout: 8000 }));
     const bytes = fs.readFileSync(tmp);
     return bytes.toString('base64');
   } finally {

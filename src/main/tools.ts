@@ -82,6 +82,7 @@ import { refreshSkillRegistry, isSkillTool, executeSkillTool, slugToToolName } f
 // never from a model-supplied argument.
 import * as approval from './approval';
 import { captureScreen, HelperError } from './screenshot-helper';
+import { taskCursor } from './task-cursor';
 import { isMcpChromeReady, callMcpChromeTool, getMcpChromeStatus, MCP_CHROME_TOOLS } from './mcp-chrome';
 import type { ToolResult } from './types/tool-result';
 import type { KillTarget } from './approval-policy';
@@ -1336,9 +1337,9 @@ async function captureAndOcr(
     // script's own Z-order walk (which can land on an overlay) is the fallback.
     const b = region === 'foreground' ? (fgBounds ?? (await foregroundForFind()).bounds) : undefined;
     const frame = b && b.width > 0 && b.height > 0 ? { X: b.x, Y: b.y, Width: b.width, Height: b.height } : {};
-    const r = await psScript('ocr-screen.ps1', { Region: region, ExcludeProcessId: process.pid, ...frame }, {
+    const r = await taskCursor.withCaptureProtection(() => psScript('ocr-screen.ps1', { Region: region, ExcludeProcessId: process.pid, ...frame }, {
       timeoutMs, maxBuffer: 5 * 1024 * 1024, idempotent: true,
-    });
+    }));
     stdout = r.stdout;
   } catch (ocrErr) {
     const e = ocrErr as { message?: string; stderr?: string; code?: number | string };
@@ -1731,7 +1732,7 @@ async function smartType(params: Record<string, unknown>): Promise<ToolResult> {
       const verified = r.readback === 'match';
       return {
         text: `Typed ${text.length} chars into ${r.controlType} "${r.name}" via UIA ValuePattern${verified ? ' (verified — the field reads back what was typed)' : ' (NOT verified — the field read back something else; check the screen)'}`,
-        receipt: makeReceipt('smart_type', verified ? 'verified' : 'unverified', true, { target, label: r.name, chars: text.length, readback: r.readback, nodesVisited: r.nodesVisited, elapsedMs: r.elapsedMs }, 'uia-setvalue'),
+        receipt: makeReceipt('smart_type', verified ? 'verified' : 'unverified', true, { target, label: r.name, chars: text.length, bounds: r.bounds, readback: r.readback, nodesVisited: r.nodesVisited, elapsedMs: r.elapsedMs }, 'uia-setvalue'),
       };
     }
     if (sf.kind === 'acted') {
@@ -1912,7 +1913,7 @@ async function desktopScreenshot(params: Record<string, unknown> = {}): Promise<
       const fg = params.region === 'screen' ? null : await foregroundForFind();
       const win = fg?.bounds && fg.bounds.width >= 80 && fg.bounds.height >= 80 ? fg : null;
       const wb = win?.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
-      const { stdout } = await psCommand(
+      const { stdout } = await taskCursor.withCaptureProtection(() => psCommand(
         `${PS_WIN32}Add-Type -AssemblyName System.Windows.Forms,System.Drawing; ` +
         `$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; ` +
         `$win = New-Object System.Drawing.Rectangle(${Math.round(wb.x)},${Math.round(wb.y)},${Math.round(wb.width)},${Math.round(wb.height)}); ` +
@@ -1939,7 +1940,7 @@ async function desktopScreenshot(params: Record<string, unknown> = {}): Promise<
         `$bmp.Dispose(); ` +
         `Write-Output ("$nw $nh $fw $fh $($b.X) $($b.Y) $isWin"); ` +
         `Write-Output ([Convert]::ToBase64String($ms.ToArray()))`,
-        { timeoutMs: 10000, maxBuffer: 20 * 1024 * 1024, idempotent: true });
+        { timeoutMs: 10000, maxBuffer: 20 * 1024 * 1024, idempotent: true }));
 
       const lines = stdout.trim().split(/\r?\n/);
       const headerParts = (lines[0] || '').split(' ');
@@ -5728,7 +5729,7 @@ export async function executeTool(tool: string, params: Record<string, unknown> 
   const startTime = Date.now();
   let primaryResult: ToolResult;
   try {
-    primaryResult = await fn(params);
+    primaryResult = await taskCursor.aroundTool(tool, params, () => fn(params));
     const elapsed = Date.now() - startTime;
     log.debug(`Tool ${tool} ok (${elapsed}ms)`, { len: primaryResult.text?.length ?? 0 });
   } catch (err) {
@@ -5758,7 +5759,8 @@ export async function executeTool(tool: string, params: Record<string, unknown> 
   const fallbackName = TIER5_FALLBACK_MAP[tool];
   if (fallbackName && isFallbackEligible(primaryResult.text) && await ensureClawd()) {
     log.info(`Tier 5 fallback: ${tool} → clawdcursor.${fallbackName}`);
-    const fallbackResult = await callClawdTool(fallbackName, tier5Args(fallbackName, params), 30_000);
+    // clawdcursor may screenshot / OCR on its own: keep Clippy out of that capture.
+    const fallbackResult = await taskCursor.withCaptureProtection(() => callClawdTool(fallbackName, tier5Args(fallbackName, params), 30_000));
     // If clawdcursor also failed, return the original — the in-process
     // error is more user-friendly than CLAWD_FAILED.
     if (fallbackResult.text.startsWith('(error:CLAWD_FAILED)')) {

@@ -133,6 +133,7 @@ import * as macBridgeMod from './mac-bridge-native';
 import * as mcpChromeMod from './mcp-chrome';
 import * as mailEnvMod from './mail-env';
 import { taskFollow } from './task-follow';
+import { taskCursor } from './task-cursor';
 import * as approvalPolicy from './approval-policy';
 import * as gamesMod from './games';
 import * as profileMod from './profile';
@@ -1431,6 +1432,8 @@ export class Brain {
       try { taskFollow.begin(this.win); } catch (err) {
         log.warn('task-follow begin failed (non-fatal)', serializeErr(err));
       }
+      // He flies to each action's spot and glides home when the task ends (Windows only).
+      try { taskCursor.begin(this.win); } catch { /* non-fatal */ }
       this.taskOutcome = 'done';
 
       // Build initial user message — add screen context if we can grab it
@@ -1702,6 +1705,7 @@ export class Brain {
           // Onboarding v3: no key at all opens the email + code screen instead of a dead end.
           if (resp.error === 'invalid_key' && !getLicenseKey()) openSetup();
           log.info('Clippy.say', { text: msg, animation: 'Alert', trigger: 'error', error: resp.error });
+          await taskCursor.end(); // home before the bubble opens (it anchors to his corner)
           this.emit('clippy-speak', { text: msg, animate: 'Alert' });
           finalSpoken = msg;
           break;
@@ -1760,6 +1764,7 @@ export class Brain {
           // exactly as before. A power_pass_used reply never carries
           // power_pass_available, so it renders text + the normal CTA.
           this.lastOffer = { at: Date.now(), passAvailable: okResp.power_pass_available === true };
+          await taskCursor.end();
           this.emit('clippy-upgrade', {
             text: capLine,
             cta: 'power',
@@ -1770,6 +1775,10 @@ export class Brain {
           finalSpoken = capLine;
           break;
         }
+
+        // A closing turn (no tool calls, or task_complete / task_failed): he glides home
+        // BEFORE the reply bubble opens, because the bubble anchors to his corner.
+        if (calls.length === 0 || calls.some((c) => c.name === 'task_complete' || c.name === 'task_failed')) await taskCursor.end();
 
         // Emit text to bubble — structured, clean, no stripping needed
         if (spoken) {
@@ -2328,11 +2337,14 @@ export class Brain {
           // the task succeeded. Alert is honest.
           const capMsg = "That's a long task — stopping here. Tell me what to focus on next.";
           log.warn('Clippy.say', { text: capMsg, animation: 'Alert', trigger: 'max_steps', steps_used: MAX_STEPS });
+          await taskCursor.end();
           this.emit('clippy-speak', { text: capMsg, animate: 'Alert', tint: 'warning' });
           finalSpoken = capMsg;
           abortReason = 'max_steps';
         }
       }
+
+      await taskCursor.end(); // the loop is over (max steps, abort, Stop): home before any closing bubble
 
       // === HALLUCINATION GUARD (v0.11.25) ===
       // If the model closed with confident-success language ("Email sent!",
@@ -2516,6 +2528,7 @@ export class Brain {
       // v0.16.0 — stop the renderer's working-animation loop.
       this.emit('working-stop', { outcome: this.taskOutcome });
       try { taskFollow.end(); } catch { /* non-fatal */ }
+      try { await taskCursor.end(); } catch { /* non-fatal */ }
 
       // v0.18.1 — stop the takeover monitor and, if user activity drove
       // this cancellation, speak a context-appropriate message so the
