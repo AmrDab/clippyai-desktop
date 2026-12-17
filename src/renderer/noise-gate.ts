@@ -81,3 +81,34 @@ export class TalkTurn {
     return voice;
   }
 }
+
+/**
+ * Push-to-talk end of speech (owner 2026-12-16: "the user doesn't have to end
+ * the mic"): the voice key opens the mic and 0.7 s of quiet after speech sends
+ * it, like hands-free. The room is learned in 0.3 s because people start
+ * talking right after the press. Nothing heard: it never ends by itself (the
+ * second press and the 30 s cap still do), so a miss only means the old behaviour.
+ */
+export class SpeechEnd {
+  private readonly gate = new NoiseGate(300, 300);
+  private readonly turn: TalkTurn;
+  private startedAt = 0;
+  /** The room level learned in the first 0.3 s; null until then, 0 once used. */
+  private learned: number | null = null;
+
+  constructor(maxMs: number) { this.turn = new TalkTurn(700, maxMs, maxMs); }
+
+  begin(now: number): void { this.startedAt = now; this.turn.begin(now); }
+
+  /** Feed one level reading (RMS); true once the user has finished talking. */
+  update(rms: number, now: number): boolean {
+    if (!this.turn.listening) return true;
+    let voice = this.gate.update(rms, now);
+    if (this.learned === null && now - this.startedAt >= 300) this.learned = this.gate.floor;
+    // Talking from the first instant gets learned as the room. A speech-loud
+    // "room" that then drops far below itself was the user talking.
+    if (this.learned && this.learned >= 0.015 && rms < this.learned / 4) { voice = true; this.learned = 0; }
+    this.turn.update(voice, now);
+    return !this.turn.listening;
+  }
+}
