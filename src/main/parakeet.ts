@@ -1,4 +1,4 @@
-import { utilityProcess, type UtilityProcess } from 'electron';
+import { app, utilityProcess, type UtilityProcess } from 'electron';
 import os from 'os';
 import path from 'path';
 import { createLogger, serializeErr } from './logger';
@@ -46,11 +46,21 @@ function touch(): void {
   idleTimer.unref();
 }
 
+/**
+ * The worker bundle, from the app root: this module is bundled into
+ * out/main/chunks/ (stt.ts is loaded lazily), so __dirname pointed at a file
+ * that is not there and the engine exited 1 on every voice press (owner run,
+ * 2026-12-16; whisper took over silently).
+ */
+export function workerPath(): string {
+  return path.join(app.getAppPath(), 'out', 'main', 'parakeet-worker.js');
+}
+
 /** Start the engine process and load the model if that has not happened yet. */
 function ensureLoaded(): Promise<void> {
   if (loading && proc) return loading;
   const t0 = Date.now();
-  const child = utilityProcess.fork(path.join(__dirname, 'parakeet-worker.js'), [], { serviceName: 'Parakeet STT' });
+  const child = utilityProcess.fork(workerPath(), [], { serviceName: 'Parakeet STT' });
   proc = child;
   const p = new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => { reject(new Error('model load timeout')); unload('load timeout'); }, LOAD_TIMEOUT_MS);
