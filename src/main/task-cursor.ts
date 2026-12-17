@@ -10,8 +10,8 @@
  * (task-follow.ts explains why the owner hated that): he only moves to points
  * Clippy's own tools act on, and the user's cursor is never followed.
  *
- * Hard rule: the action point is never inside his window rect, so a click
- * always lands on the app and never on him.
+ * He lands ON the spot (the cursor sits on him). While his own action runs his
+ * window lets mouse input pass through, so a click or drag lands on the app.
  *
  * Own screen captures: he stays out of Clippy's OWN captures but remains in
  * screen recordings. Protection is therefore switched on only around each
@@ -53,48 +53,39 @@ export interface TaskCursorDeps {
 export const GLIDE_MS = 250;
 export const GLIDE_CAP_MS = 400;
 const STEP_MS = 16;
-/** Gap between the action point and the window edge. */
-export const POINT_GAP = 6;
+/**
+ * The sprite box (#clippy-container, style.css) is 124x93, 3 px from the
+ * window's bottom and right edges, whatever the window size (the bubble grows
+ * up-left from that corner). ANCHOR is the spot on him the action point lands
+ * on: the middle of the clip, just under his eyes (owner 2026-12-16: overlaid
+ * on the cursor, not beside it).
+ */
+export const SPRITE = { width: 124, height: 93, right: 3, bottom: 3 };
+export const ANCHOR = { x: 53, y: 44 };
 /** A bottom-right corner this far from where we left it means the user dragged him. */
 const MANUAL_MOVE_PX = 3;
 
 // ── Pure placement ───────────────────────────────────────────────────────────
 
-function contains(r: Rect, p: Pt): boolean {
-  return p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;
-}
-
-function clampInto(r: Rect, wa: Rect): Rect {
+/** Offset of ANCHOR from the window's top-left, for a window of this size. */
+export function anchorOffset(size: { width: number; height: number }): Pt {
   return {
-    x: Math.round(Math.min(Math.max(r.x, wa.x), wa.x + wa.width - r.width)),
-    y: Math.round(Math.min(Math.max(r.y, wa.y), wa.y + wa.height - r.height)),
-    width: r.width,
-    height: r.height,
+    x: size.width - SPRITE.right - SPRITE.width + ANCHOR.x,
+    y: size.height - SPRITE.bottom - SPRITE.height + ANCHOR.y,
   };
 }
 
 /**
- * Where a window of `size` goes so `point` (DIP) sits just outside it, up-left
- * of the window (the sprite then looks like it points at the spot). Order of
- * preference: below-right, below-left, above-right, above-left. The first
- * candidate that fits the work area unclamped wins; else the first whose
- * clamped rect still excludes the point. Null when no rect can exclude it
- * (the caller then does not move).
+ * The window rect (same size) that puts ANCHOR on `point` (DIP). The sprite
+ * is kept inside the work area; the transparent rest of the window (or an
+ * open bubble) may run past the edge.
  */
-export function placeBeside(point: Pt, size: { width: number; height: number }, wa: Rect): Rect | null {
-  const { width: w, height: h } = size;
-  const xs = [point.x + POINT_GAP, point.x - POINT_GAP - w];
-  const ys = [point.y + POINT_GAP, point.y - POINT_GAP - h];
-  const clamped: Rect[] = [];
-  for (const y of ys) {
-    for (const x of xs) {
-      const raw = { x: Math.round(x), y: Math.round(y), width: w, height: h };
-      const c = clampInto(raw, wa);
-      if (c.x === raw.x && c.y === raw.y && !contains(c, point)) return c;
-      clamped.push(c);
-    }
-  }
-  return clamped.find((c) => !contains(c, point)) ?? null;
+export function placeOn(point: Pt, size: { width: number; height: number }, wa: Rect): Rect {
+  const sx0 = size.width - SPRITE.right - SPRITE.width; // sprite left inside the window
+  const sy0 = size.height - SPRITE.bottom - SPRITE.height;
+  const spriteX = Math.min(Math.max(point.x - ANCHOR.x, wa.x), wa.x + wa.width - SPRITE.width);
+  const spriteY = Math.min(Math.max(point.y - ANCHOR.y, wa.y), wa.y + wa.height - SPRITE.height);
+  return { x: Math.round(spriteX - sx0), y: Math.round(spriteY - sy0), width: size.width, height: size.height };
 }
 
 const easeInOut = (k: number): number => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
@@ -221,8 +212,7 @@ export function createTaskCursor(deps: TaskCursorDeps) {
     try {
       const cur = win.getBounds();
       if (home) home = adoptDrag(cur, home);
-      const target = placeBeside(dip, cur, deps.workAreaAt(dip));
-      if (!target) return;
+      const target = placeOn(dip, cur, deps.workAreaAt(dip));
       deps.log.info('Task.cursor', { tool, point: dip, to: { x: target.x, y: target.y } });
       await glide(win, cur, target);
     } catch { /* never fail a task over this */ }
@@ -277,9 +267,10 @@ export function createTaskCursor(deps: TaskCursorDeps) {
     if (!active) return run();
     const pts = pointsBefore(tool, params);
     if (pts.start) await moveToPhysical(pts.start, tool);
-    // A drag's path (a Paint stroke heading down-right) can cross his window:
-    // while his own mouse action runs, input passes through him to the app.
-    const w = pts.start ? win : null;
+    // He sits on the spot he acts on (and a drag's path can cross him): while
+    // his own action runs, mouse input passes through him to the app. smart_*
+    // too: their OCR fallback is a real click, maybe where he still sits.
+    const w = pts.start || POINT_AFTER.has(tool) ? win : null;
     let result: ToolResult;
     try {
       try { if (alive(w)) w.setIgnoreMouseEvents(true); } catch { /* best effort */ }

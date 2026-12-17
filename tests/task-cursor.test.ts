@@ -7,11 +7,12 @@ vi.mock('../src/main/logger', () => ({
   serializeErr: (e: unknown) => e,
 }));
 
-import { createTaskCursor, placeBeside, pointsBefore, pointAfter, POINT_GAP, type Rect, type Pt, type CursorWindow } from '../src/main/task-cursor';
+import { createTaskCursor, placeOn, anchorOffset, ANCHOR, SPRITE, pointsBefore, pointAfter, type Rect, type Pt, type CursorWindow } from '../src/main/task-cursor';
 
 const WA: Rect = { x: 0, y: 0, width: 1920, height: 1040 };
 const SIZE = { width: 140, height: 110 };
-const inside = (r: Rect, p: Pt) => p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;
+/** The idle window that puts his anchor on (x, y). */
+const on = (x: number, y: number): Rect => { const o = anchorOffset(SIZE); return { x: x - o.x, y: y - o.y, ...SIZE }; };
 
 function fakeWin(start: Rect) {
   let b = { ...start };
@@ -47,53 +48,38 @@ function make(over: Partial<Parameters<typeof createTaskCursor>[0]> = {}) {
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
-describe('placeBeside', () => {
-  it('normal: window just below-right of the point', () => {
-    expect(placeBeside({ x: 500, y: 400 }, SIZE, WA)).toEqual({ x: 500 + POINT_GAP, y: 400 + POINT_GAP, ...SIZE });
+describe('placeOn: he lands on the point', () => {
+  /** The anchor spot on him, in screen coordinates, for a window rect. */
+  const anchorAt = (r: Rect): Pt => { const o = anchorOffset(r); return { x: r.x + o.x, y: r.y + o.y }; };
+  const spriteOf = (r: Rect): Rect => ({ x: r.x + r.width - SPRITE.right - SPRITE.width, y: r.y + r.height - SPRITE.bottom - SPRITE.height, width: SPRITE.width, height: SPRITE.height });
+  it('idle window: his anchor is exactly on the point', () => {
+    const r = placeOn({ x: 500, y: 400 }, SIZE, WA);
+    expect(r).toEqual(on(500, 400));
+    expect(anchorAt(r)).toEqual({ x: 500, y: 400 });
   });
-  it('right edge flips to the left side', () => {
-    const r = placeBeside({ x: 1900, y: 400 }, SIZE, WA)!;
-    expect(r.x + r.width).toBeLessThanOrEqual(1900 - POINT_GAP + 0);
-    expect(r.y).toBe(400 + POINT_GAP);
+  it('an open bubble (big window): the sprite, not the window corner, lands on the point (owner run 2026-12-16)', () => {
+    const big = { width: 540, height: 760 };
+    const r = placeOn({ x: 388, y: 552 }, big, WA);
+    expect(anchorAt(r)).toEqual({ x: 388, y: 552 });
+    expect(r.x).toBeLessThan(0); // the bubble may run off-screen; he does not
   });
-  it('bottom edge flips above', () => {
-    const r = placeBeside({ x: 500, y: 1030 }, SIZE, WA)!;
-    expect(r.y + r.height).toBe(1030 - POINT_GAP);
-    expect(r.x).toBe(500 + POINT_GAP);
-  });
-  it('bottom-right corner flips both ways', () => {
-    const r = placeBeside({ x: 1915, y: 1035 }, SIZE, WA)!;
-    expect(r.x + r.width).toBe(1915 - POINT_GAP);
-    expect(r.y + r.height).toBe(1035 - POINT_GAP);
-  });
-  it('top-left corner stays below-right', () => {
-    expect(placeBeside({ x: 2, y: 2 }, SIZE, WA)).toEqual({ x: 2 + POINT_GAP, y: 2 + POINT_GAP, ...SIZE });
-  });
-  it('a second monitor with an offset origin (and a negative one)', () => {
-    const wa2: Rect = { x: 1920, y: -200, width: 1280, height: 1000 };
-    const r = placeBeside({ x: 3190, y: 790 }, SIZE, wa2)!;
-    expect(r.x).toBeGreaterThanOrEqual(wa2.x);
-    expect(r.x + r.width).toBeLessThanOrEqual(wa2.x + wa2.width);
-    expect(r.y + r.height).toBeLessThanOrEqual(wa2.y + wa2.height);
-    const left: Rect = { x: -1280, y: 0, width: 1280, height: 1000 };
-    const l = placeBeside({ x: -1270, y: 10 }, SIZE, left)!;
-    expect(l.x).toBeGreaterThanOrEqual(-1280);
-    expect(inside(l, { x: -1270, y: 10 })).toBe(false);
-  });
-  it('the point is never inside the window: many points, several work areas, outside the area too', () => {
-    const areas: Rect[] = [WA, { x: 1920, y: -200, width: 1280, height: 1000 }, { x: -1280, y: 0, width: 1280, height: 720 }, { x: 0, y: 0, width: 300, height: 200 }];
-    for (const wa of areas) {
-      for (let ix = -20; ix <= 22; ix++) {
-        for (let iy = -20; iy <= 22; iy++) {
-          const p = { x: Math.round(wa.x + (wa.width * ix) / 20), y: Math.round(wa.y + (wa.height * iy) / 20) };
-          const r = placeBeside(p, SIZE, wa);
-          if (r) expect(inside(r, p), JSON.stringify({ p, wa, r })).toBe(false);
-        }
-      }
+  it('near an edge the sprite stays on screen, as close to the point as it can', () => {
+    for (const p of [{ x: 2, y: 2 }, { x: 1918, y: 1038 }, { x: 1918, y: 2 }, { x: 2, y: 1038 }]) {
+      const sp = spriteOf(placeOn(p, SIZE, WA));
+      expect(sp.x).toBeGreaterThanOrEqual(WA.x); expect(sp.y).toBeGreaterThanOrEqual(WA.y);
+      expect(sp.x + sp.width).toBeLessThanOrEqual(WA.x + WA.width); expect(sp.y + sp.height).toBeLessThanOrEqual(WA.y + WA.height);
+      expect(p.x >= sp.x && p.x <= sp.x + sp.width && p.y >= sp.y && p.y <= sp.y + sp.height).toBe(true);
     }
   });
-  it('a work area too small to keep the point out of the window: no move', () => {
-    expect(placeBeside({ x: 50, y: 50 }, SIZE, { x: 0, y: 0, width: 100, height: 100 })).toBeNull();
+  it('a second monitor with an offset (and negative) origin', () => {
+    const wa2: Rect = { x: 1920, y: -200, width: 1280, height: 1000 };
+    expect(anchorAt(placeOn({ x: 2500, y: 100 }, SIZE, wa2))).toEqual({ x: 2500, y: 100 });
+    const left: Rect = { x: -1280, y: 0, width: 1280, height: 1000 };
+    expect(anchorAt(placeOn({ x: -600, y: 500 }, SIZE, left))).toEqual({ x: -600, y: 500 });
+  });
+  it('the anchor is inside the sprite box', () => {
+    expect(ANCHOR.x).toBeGreaterThan(0); expect(ANCHOR.x).toBeLessThan(SPRITE.width);
+    expect(ANCHOR.y).toBeGreaterThan(0); expect(ANCHOR.y).toBeLessThan(SPRITE.height);
   });
 });
 
@@ -132,7 +118,7 @@ describe('lifecycle', () => {
     const p = tc.moveTo({ x: 400, y: 300 }, 'mouse_click');
     await vi.advanceTimersByTimeAsync(500);
     await p;
-    expect(w.getBounds()).toEqual({ x: 400 + POINT_GAP, y: 300 + POINT_GAP, ...SIZE });
+    expect(w.getBounds()).toEqual(on(400, 300));
     const e = tc.end();
     await vi.advanceTimersByTimeAsync(500);
     await e;
@@ -146,9 +132,9 @@ describe('lifecycle', () => {
     void tc.moveTo({ x: 400, y: 300 });
     await vi.advanceTimersByTimeAsync(120);
     const mid = w.getBounds();
-    expect(mid.x).toBeLessThan(HOME.x); expect(mid.x).toBeGreaterThan(406);
+    expect(mid.x).toBeLessThan(HOME.x); expect(mid.x).toBeGreaterThan(on(400, 300).x);
     await vi.advanceTimersByTimeAsync(200);
-    expect(w.getBounds().x).toBe(406);
+    expect(w.getBounds().x).toBe(on(400, 300).x);
     expect(w.sets.every((r) => Number.isInteger(r.x) && Number.isInteger(r.y) && r.width === 140 && r.height === 110)).toBe(true);
   });
 
@@ -160,7 +146,7 @@ describe('lifecycle', () => {
     const b = tc.moveTo({ x: 800, y: 500 });
     await vi.advanceTimersByTimeAsync(500);
     await Promise.all([a, b]);
-    expect(w.getBounds().x).toBe(800 + POINT_GAP);
+    expect(w.getBounds().x).toBe(on(800, 500).x);
   });
 
   it('end is idempotent and works after an error / Stop (called from finally)', async () => {
@@ -218,7 +204,7 @@ describe('lifecycle', () => {
     tc.begin(w);
     void tc.moveToPhysical({ x: 800, y: 600 });
     await vi.advanceTimersByTimeAsync(500);
-    expect(w.getBounds()).toMatchObject({ x: 400 + POINT_GAP, y: 300 + POINT_GAP });
+    expect(w.getBounds()).toEqual(on(400, 300));
     const tc2 = make({ toDip: () => { throw new Error('no'); } }); const w2 = fakeWin(HOME);
     tc2.begin(w2);
     await tc2.moveToPhysical({ x: 1, y: 1 });
@@ -242,7 +228,7 @@ describe('lifecycle', () => {
     tc.begin(w);
     void tc.moveTo({ x: 400, y: 300 });
     await vi.advanceTimersByTimeAsync(500);
-    const br = { x: 406 + 140, y: 306 + 110 };
+    const br = { x: on(400, 300).x + 140, y: on(400, 300).y + 110 };
     w.drag({ x: br.x - 360, y: br.y - 400, width: 360, height: 400 }); // bubble grows from the corner
     const e = tc.end();
     await vi.advanceTimersByTimeAsync(500);
@@ -261,7 +247,7 @@ describe('aroundTool order', () => {
     const p = tc.aroundTool('mouse_click', { x: 400, y: 300 }, async () => { atRun = w.getBounds(); return { text: 'ok' }; });
     await vi.advanceTimersByTimeAsync(500);
     await p;
-    expect(atRun).toEqual({ x: 406, y: 306, ...SIZE });
+    expect(atRun).toEqual(on(400, 300));
   });
   it('smart_click: runs the action first, then moves to where it landed', async () => {
     const tc = make(); const w = fakeWin(HOME);
@@ -274,7 +260,7 @@ describe('aroundTool order', () => {
     await p;
     expect(atRun).toEqual(HOME);
     await vi.advanceTimersByTimeAsync(500);
-    expect(w.getBounds()).toEqual({ x: 650 + POINT_GAP, y: 520 + POINT_GAP, ...SIZE });
+    expect(w.getBounds()).toEqual(on(650, 520));
   });
   it('mouse_drag: start before, end after; type_text: he stays put', async () => {
     const tc = make(); const w = fakeWin(HOME);
@@ -283,9 +269,9 @@ describe('aroundTool order', () => {
     const p = tc.aroundTool('mouse_drag', { startX: 100, startY: 100, endX: 900, endY: 700 }, async () => { atRun = w.getBounds(); return { text: 'ok' }; });
     await vi.advanceTimersByTimeAsync(500);
     await p;
-    expect(atRun).toEqual({ x: 106, y: 106, ...SIZE });
+    expect(atRun).toEqual(on(100, 100));
     await vi.advanceTimersByTimeAsync(500);
-    expect(w.getBounds()).toEqual({ x: 906, y: 706, ...SIZE });
+    expect(w.getBounds()).toEqual(on(900, 700));
     const n = w.sets.length;
     await tc.aroundTool('type_text', { text: 'hi' }, async () => ({ text: 'ok' }));
     expect(w.sets.length).toBe(n);
@@ -297,11 +283,11 @@ describe('aroundTool order', () => {
     const p = tc.aroundTool('key_press', {}, async () => { throw new Error('boom'); });
     await expect(p).rejects.toThrow('boom');
   });
-  it('his own mouse action passes through him (a drag path crossing his window lands on the app)', async () => {
+  it('his own action passes through him (he sits on the spot; a drag path can cross him)', async () => {
     const tc = make(); const w = fakeWin(HOME);
     tc.begin(w);
     let duringRun: boolean[] = [];
-    // A stroke heading down-right: the end point is inside where he parks beside the start.
+    // A stroke heading down-right from where he sits.
     const p = tc.aroundTool('mouse_drag', { startX: 400, startY: 300, endX: 460, endY: 350 }, async () => { duringRun = [...w.passThrough]; return { text: 'ok' }; });
     await vi.advanceTimersByTimeAsync(500);
     await p;
@@ -313,9 +299,11 @@ describe('aroundTool order', () => {
     await vi.advanceTimersByTimeAsync(500);
     await settled;
     expect(w.passThrough).toEqual([true, false, true, false]);
-    // No point, no pass-through.
+    // smart_click too (its OCR fallback is a real click); typing does not.
     await tc.aroundTool('smart_click', { target: 'Save' }, async () => ({ text: 'ok' }));
-    expect(w.passThrough.length).toBe(4);
+    expect(w.passThrough).toEqual([true, false, true, false, true, false]);
+    await tc.aroundTool('type_text', { text: 'hi' }, async () => ({ text: 'ok' }));
+    expect(w.passThrough.length).toBe(6);
   });
 });
 
