@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { NoiseGate, TalkTurn } from '../src/renderer/noise-gate';
+import { NoiseGate, TalkTurn, SpeechEnd } from '../src/renderer/noise-gate';
 
 /** Feed `ms` of a constant level in 50 ms readings; returns the last decision. */
 function feed(g: NoiseGate, level: number, ms: number, t: { now: number }): boolean {
@@ -57,5 +57,32 @@ describe('TalkTurn', () => {
     t.update(false, 60_000);
     expect(t.listening).toBe(true);
     expect(t.update(true, 61_000)).toBe(true);
+  });
+});
+
+describe('push-to-talk end of speech', () => {
+  /** Feed 150 ms level readings (the recorder's meter) until the turn ends; returns when, or null. */
+  function run(levels: Array<[number, number]>): number | null {
+    const end = new SpeechEnd(30_000);
+    let now = 0; end.begin(now);
+    for (const [level, ms] of levels) {
+      for (let t = 0; t < ms; t += 150) { now += 150; if (end.update(level, now)) return now; }
+    }
+    return null;
+  }
+  it('talking right after the press, a short pause mid-sentence, then quiet: ends about 1 s after the last word', () => {
+    const end = run([[0.004, 150], [0.08, 1500], [0.004, 450], [0.08, 1200], [0.004, 3000]]);
+    expect(end).not.toBeNull();
+    const lastWord = 150 + 1500 + 450 + 1200;
+    expect(end! - lastWord).toBeGreaterThanOrEqual(700);
+    expect(end! - lastWord).toBeLessThanOrEqual(1400);
+  });
+  it('speech from the very first reading (learned as the room) still ends after the speaker stops', () => {
+    const end = run([[0.08, 2000], [0.004, 4000]]);
+    expect(end).not.toBeNull();
+    expect(end! - 2000).toBeLessThanOrEqual(1400);
+  });
+  it('nothing said: it never ends by itself (the second press and the 30 s cap do)', () => {
+    expect(run([[0.004, 20_000]])).toBeNull();
   });
 });

@@ -21,6 +21,7 @@
 
 import { isDeadMic, rmsOf } from '../main/voice-gate';
 import { cleanMicLabel, listMics, otherMics, resolveMic, type Mic, type MicPref } from './mic-select';
+import { SpeechEnd } from './noise-gate';
 
 // Automatic mode: how long the default microphone, then each other one, is
 // listened to before it is called dead.
@@ -81,6 +82,8 @@ export class Recorder {
   // Bumped by every start(), so a dead-mic probe left over from an earlier
   // recording can tell it is stale.
   private run = 0;
+  // Ends the recording by itself once the user stops talking (noise-gate.ts SpeechEnd).
+  private speechEnd: SpeechEnd | null = null;
 
   constructor(events: RecorderEvents = {}) {
     this.events = events;
@@ -238,6 +241,8 @@ export class Recorder {
     this.buffers = [];
     this.startedAt = Date.now();
     this.setState('recording');
+    this.speechEnd = new SpeechEnd(this.maxDurationMs);
+    this.speechEnd.begin(performance.now());
     if (this.onDefaultMic) void this.skipDeadMic(run);
 
     // Level meter: report RMS every 150ms.
@@ -253,6 +258,7 @@ export class Recorder {
       // visually because speech-level audio rarely exceeds 0.15 RMS.
       const level = Math.min(1, Math.pow(rms * 6, 0.7));
       this.events.onLevel?.(level);
+      if (this.speechEnd?.update(rms, performance.now()) && this.state === 'recording') void this.stop();
     }, 150);
 
     // Hard cap on duration.
@@ -277,6 +283,7 @@ export class Recorder {
     }
     if (this.levelTimer) { clearInterval(this.levelTimer); this.levelTimer = null; }
     if (this.maxDurationTimer) { clearTimeout(this.maxDurationTimer); this.maxDurationTimer = null; }
+    this.speechEnd = null;
 
     const durationMs = Date.now() - this.startedAt;
     const rms = rmsOf(this.buffers);
@@ -314,6 +321,7 @@ export class Recorder {
     if (this.ctx) { void this.ctx.close().catch(() => undefined); this.ctx = null; }
     if (this.levelTimer) { clearInterval(this.levelTimer); this.levelTimer = null; }
     if (this.maxDurationTimer) { clearTimeout(this.maxDurationTimer); this.maxDurationTimer = null; }
+    this.speechEnd = null;
     this.buffers = [];
   }
 
