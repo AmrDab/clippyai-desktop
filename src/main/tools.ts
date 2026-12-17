@@ -5669,6 +5669,9 @@ const INPUT_GENERATING_TOOLS = new Set([
   'invoke_element', 'focus_element',
 ]);
 
+/** clawdcursor fallbacks that may capture the screen (OCR / screenshot). */
+const CAPTURING_FALLBACKS = new Set(['smart_click', 'smart_type', 'smart_read', 'read_screen']);
+
 export async function executeTool(tool: string, params: Record<string, unknown> = {}): Promise<ToolResult> {
   // v0.14.0 — skill__<slug> tools are dispatched via the ClawHub registry.
   // These tools are dynamic — they're added at runtime when install_skill
@@ -5759,8 +5762,12 @@ export async function executeTool(tool: string, params: Record<string, unknown> 
   const fallbackName = TIER5_FALLBACK_MAP[tool];
   if (fallbackName && isFallbackEligible(primaryResult.text) && await ensureClawd()) {
     log.info(`Tier 5 fallback: ${tool} → clawdcursor.${fallbackName}`);
-    // clawdcursor may screenshot / OCR on its own: keep Clippy out of that capture.
-    const fallbackResult = await taskCursor.withCaptureProtection(() => callClawdTool(fallbackName, tier5Args(fallbackName, params), 30_000));
+    // These fallbacks may screenshot / OCR: keep Clippy out of that capture. Not
+    // the others, so a recording never loses him for a whole 30 s click retry.
+    const callFallback = () => callClawdTool(fallbackName, tier5Args(fallbackName, params), 30_000);
+    const fallbackResult = CAPTURING_FALLBACKS.has(fallbackName)
+      ? await taskCursor.withCaptureProtection(callFallback)
+      : await callFallback();
     // If clawdcursor also failed, return the original — the in-process
     // error is more user-friendly than CLAWD_FAILED.
     if (fallbackResult.text.startsWith('(error:CLAWD_FAILED)')) {

@@ -35,6 +35,8 @@ export interface CursorWindow {
   getBounds(): Rect;
   setBounds(r: Rect): void;
   setContentProtection(enable: boolean): void;
+  /** Let the OS pass mouse input through the window (his own drags/clicks never land on him). */
+  setIgnoreMouseEvents(ignore: boolean): void;
 }
 
 export interface TaskCursorDeps {
@@ -275,7 +277,16 @@ export function createTaskCursor(deps: TaskCursorDeps) {
     if (!active) return run();
     const pts = pointsBefore(tool, params);
     if (pts.start) await moveToPhysical(pts.start, tool);
-    const result = await run();
+    // A drag's path (a Paint stroke heading down-right) can cross his window:
+    // while his own mouse action runs, input passes through him to the app.
+    const w = pts.start ? win : null;
+    let result: ToolResult;
+    try {
+      try { if (alive(w)) w.setIgnoreMouseEvents(true); } catch { /* best effort */ }
+      result = await run();
+    } finally {
+      try { if (alive(w)) w.setIgnoreMouseEvents(false); } catch { /* window gone */ }
+    }
     if (pts.end) void moveToPhysical(pts.end, tool);
     else if (!pts.start) {
       const p = pointAfter(tool, result);

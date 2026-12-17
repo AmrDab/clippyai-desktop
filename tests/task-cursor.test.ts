@@ -17,13 +17,16 @@ function fakeWin(start: Rect) {
   let b = { ...start };
   let destroyed = false;
   const protection: boolean[] = [];
-  const w: CursorWindow & { sets: Rect[]; drag(r: Rect): void; destroy(): void; protection: boolean[] } = {
+  const passThrough: boolean[] = [];
+  const w: CursorWindow & { sets: Rect[]; drag(r: Rect): void; destroy(): void; protection: boolean[]; passThrough: boolean[] } = {
     isDestroyed: () => destroyed,
     getBounds: () => ({ ...b }),
     setBounds: (r) => { b = { ...r }; w.sets.push({ ...r }); },
     setContentProtection: (f) => { protection.push(f); },
+    setIgnoreMouseEvents: (f) => { passThrough.push(f); },
     sets: [],
     protection,
+    passThrough,
     drag: (r) => { b = { ...r }; }, // the user's own drag: no setBounds from us
     destroy: () => { destroyed = true; },
   };
@@ -293,6 +296,26 @@ describe('aroundTool order', () => {
     const w = fakeWin(HOME); tc.begin(w);
     const p = tc.aroundTool('key_press', {}, async () => { throw new Error('boom'); });
     await expect(p).rejects.toThrow('boom');
+  });
+  it('his own mouse action passes through him (a drag path crossing his window lands on the app)', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w);
+    let duringRun: boolean[] = [];
+    // A stroke heading down-right: the end point is inside where he parks beside the start.
+    const p = tc.aroundTool('mouse_drag', { startX: 400, startY: 300, endX: 460, endY: 350 }, async () => { duringRun = [...w.passThrough]; return { text: 'ok' }; });
+    await vi.advanceTimersByTimeAsync(500);
+    await p;
+    expect(duringRun).toEqual([true]);
+    expect(w.passThrough).toEqual([true, false]);
+    // Restored even when the action throws.
+    const q = tc.aroundTool('mouse_click', { x: 500, y: 400 }, async () => { throw new Error('boom'); });
+    const settled = expect(q).rejects.toThrow('boom');
+    await vi.advanceTimersByTimeAsync(500);
+    await settled;
+    expect(w.passThrough).toEqual([true, false, true, false]);
+    // No point, no pass-through.
+    await tc.aroundTool('smart_click', { target: 'Save' }, async () => ({ text: 'ok' }));
+    expect(w.passThrough.length).toBe(4);
   });
 });
 
