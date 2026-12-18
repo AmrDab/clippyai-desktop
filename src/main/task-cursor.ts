@@ -155,7 +155,10 @@ export function createTaskCursor(deps: TaskCursorDeps) {
 
   function put(w: CursorWindow, r: Rect): void {
     w.setBounds({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) });
-    lastBR = { x: Math.round(r.x) + Math.round(r.width), y: Math.round(r.y) + Math.round(r.height) };
+    // Where the OS actually put him: if it clamped the rect (macOS keeps windows
+    // below the menu bar), that is not the user dragging him.
+    const got = w.getBounds();
+    lastBR = { x: got.x + got.width, y: got.y + got.height };
   }
 
   /** If the user dragged him since we last placed him, his drop spot is the new home. */

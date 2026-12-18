@@ -156,6 +156,11 @@ export function createWindow(): BrowserWindow {
     resizable: false,
     hasShadow: false,
     backgroundColor: '#00000000',
+    // macOS only: by default AppKit keeps a window's top below the menu bar, so a
+    // task-cursor flight to a point near the top of the screen was clamped, read
+    // as a user drag and taken as his new home. Frameless + this = placed where
+    // asked, as on Windows. Bubble resizes clamp themselves (clampRectToDisplay).
+    enableLargerThanScreen: true,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,

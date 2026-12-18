@@ -370,6 +370,25 @@ describe('macOS', () => {
     expect(w.getBounds()).toEqual(HOME);
   });
 
+  it('an OS clamp near the top of the screen is not a user drag: home stays put (Mac run 2026-12-17)', async () => {
+    const logs: unknown[] = [];
+    const tc = make({ platform: 'darwin', log: { info: (_m, d) => { logs.push(d); } } });
+    const w = fakeWin(HOME);
+    // AppKit without enableLargerThanScreen: a window's top never goes above the menu bar (y 30).
+    const set = w.setBounds;
+    w.setBounds = (r) => set({ ...r, y: Math.max(30, r.y) });
+    tc.begin(w);
+    for (const p of [{ x: 1098, y: 20 }, { x: 273, y: 28 }, { x: 900, y: 500 }]) {
+      void tc.moveTo(p, 'mouse_click');
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    const e = tc.end();
+    await vi.advanceTimersByTimeAsync(500);
+    await e;
+    expect(logs.some((d) => (d as { event?: string })?.event === 'manual_move_new_home')).toBe(false);
+    expect(w.getBounds()).toEqual(HOME);
+  });
+
   it('a mouse tool call moves him, with pass-through around the action', async () => {
     const tc = mac(); const w = fakeWin(HOME);
     tc.begin(w);
