@@ -1,4 +1,4 @@
-import { DEFAULT_VOICE_NAME, DEFAULT_SPEECH_RATE, DEFAULT_SPEECH_PITCH, DEFAULT_SPEECH_VOLUME } from '../main/voice-defaults';
+import { pickDefaultVoice, DEFAULT_SPEECH_RATE, DEFAULT_SPEECH_PITCH, DEFAULT_SPEECH_VOLUME } from '../main/voice-defaults';
 
 export class TTS {
   private synth: SpeechSynthesis;
@@ -57,8 +57,9 @@ export class TTS {
       if (native) { this.voice = native; return; }
     }
 
+    const def = pickDefaultVoice(voices.map((v) => v.name));
     this.voice =
-      voices.find((v) => v.name.startsWith(DEFAULT_VOICE_NAME)) ??
+      (def ? voices.find((v) => v.name === def) : undefined) ??
       voices.find((v) => v.name.includes('David')) ??
       voices.find((v) => v.name.includes('Zira')) ??
       voices.find((v) => v.lang.startsWith('en')) ??

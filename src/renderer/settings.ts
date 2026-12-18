@@ -2,7 +2,7 @@
 export {};
 
 import { buildHistoryRow, undoneBadge } from './history-row';
-import { DEFAULT_VOICE_NAME } from '../main/voice-defaults';
+import { pickDefaultVoice } from '../main/voice-defaults';
 import {
   SUMMON_ACCELERATOR, VOICE_ACCELERATOR_DEFAULT, acceleratorKeycaps, acceleratorSpoken,
 } from '../main/hotkey-defs';
@@ -70,11 +70,11 @@ const ccStatusText = document.getElementById('cc-status-text')!;
 const btnTestConnection = document.getElementById('btn-test-connection')!;
 
 // Populate voices
-/** The voice Clippy speaks with: the saved one, else the default (Microsoft Mark) when installed. */
+/** The voice Clippy speaks with: the saved one, else the default (Mark on Windows, Reed on macOS) when installed. */
 let wantedVoice = '';
 function showWantedVoice(): void {
   const names = [...voiceSelect.options].map((o) => o.value);
-  const pick = (wantedVoice && names.includes(wantedVoice) ? wantedVoice : '') || names.find((n) => n.startsWith(DEFAULT_VOICE_NAME));
+  const pick = (wantedVoice && names.includes(wantedVoice) ? wantedVoice : '') || pickDefaultVoice(names);
   if (pick) voiceSelect.value = pick;
 }
 

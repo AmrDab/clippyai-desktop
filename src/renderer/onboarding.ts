@@ -2,6 +2,7 @@
 import { firstWinsForPlan } from './app-catalog';
 import { PermissionFlow, type PermSnapshot, type PermKind } from './permission-flow';
 import { VOICE_ACCELERATOR_DEFAULT, acceleratorLabel } from '../main/hotkey-defs';
+import { pickDefaultVoice } from '../main/voice-defaults';
 import { normalizeCode, isCompleteCode, isValidEmail } from '../main/account-input';
 import { suggestEmail, inboxLink } from '../main/email-suggest';
 import { t, isLang, type Key, type Lang } from '../main/i18n';
@@ -142,6 +143,9 @@ function populateVoices(): void {
     opt.textContent = `${voice.name} (${voice.lang})`;
     voiceSelect.appendChild(opt);
   }
+  // Preselect Clippy's default: option 0 (Microsoft David / Albert) got saved for everyone.
+  const def = pickDefaultVoice(list.map((v) => v.name));
+  if (def) voiceSelect.value = def;
 }
 
 // Pre-populate voices

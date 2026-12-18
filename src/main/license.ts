@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { clearAllSecrets } from './skills/secrets';
 import { devVersionHeaders } from './dev-version';
 import { classifyValidateResponse, VALIDATE_TIMEOUT_MS } from './license-verdict';
+import { isUnchosenOnboardingVoice } from './voice-defaults';
 
 const API_BASE = 'https://api.clippyai.app';
 const GRACE_PERIOD_DAYS = 1; // 24h grace when API is temporarily unreachable
@@ -18,6 +19,8 @@ interface LicenseStore {
   plan: string;
   buddyName: string;
   ttsVoice: string;
+  /** isUnchosenOnboardingVoice was switched to the default once (0.24.22). */
+  voiceDefaultMigrated: boolean;
   validated: boolean;
   graceExpiry: number;      // timestamp — grace window when API unreachable
   lastValidated: number;    // timestamp — when key was last confirmed with API
@@ -59,6 +62,7 @@ const store = new Store<LicenseStore>({
     plan: '',
     buddyName: 'Clippy',
     ttsVoice: '',
+    voiceDefaultMigrated: false,
     validated: false,
     graceExpiry: 0,
     lastValidated: 0,
@@ -153,6 +157,10 @@ export function getBuddyName(): string {
 }
 
 export function getTtsVoice(): string {
+  if (!store.get('voiceDefaultMigrated')) {
+    store.set('voiceDefaultMigrated', true);
+    if (isUnchosenOnboardingVoice(store.get('ttsVoice'))) store.set('ttsVoice', ''); // '' = the default voice
+  }
   return store.get('ttsVoice');
 }
 
