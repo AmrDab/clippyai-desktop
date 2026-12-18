@@ -59,7 +59,6 @@ import path from 'path';
 import fs from 'fs';
 import { app } from 'electron';
 import { createLogger } from './logger';
-import { noteClippyInput } from './user-takeover';
 
 const execFileAsync = promisify(execFile);
 const log = createLogger('ScreenshotHelper');
@@ -298,20 +297,6 @@ export async function captureScreen(
   outputPath: string,
   region?: CaptureRegion,
   options: { timeoutMs?: number } = {},
-): Promise<{ via: 'screencapture' | 'sck-helper' }> {
-  // The system idle time read 0 right after Clippy's own capture, and a task was
-  // cancelled as a user takeover (Mac test 2026-12-17): the capture counts as his input.
-  try {
-    return await captureWithFallback(outputPath, region, options);
-  } finally {
-    noteClippyInput('screen_capture');
-  }
-}
-
-async function captureWithFallback(
-  outputPath: string,
-  region: CaptureRegion | undefined,
-  options: { timeoutMs?: number },
 ): Promise<{ via: 'screencapture' | 'sck-helper' }> {
   try {
     await captureViaScreencapture(outputPath, region, options);
