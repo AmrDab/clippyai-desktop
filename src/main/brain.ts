@@ -69,7 +69,7 @@ import { summarizeTyping } from './input-summarizer';
 import { sanitizeReply } from './reply-sanitize';
 import { WritingWatcher } from './writing-watch';
 import { formatWorkflowHint, recordWorkflow, isEnabled as memoryEnabled } from './memory';
-import { ToolLoopDetector, exemptFromRunawayGuard, notRunAfterFailure, failureStopsTurn } from './tool-loop-detection';
+import { ToolLoopDetector, exemptFromRunawayGuard, notRunAfterFailure, failureStopsTurn, loopResultText } from './tool-loop-detection';
 import { AbortRegistry, abortableDelay } from './turn-abort';
 import { TurnStreamParser, type TurnStreamEvent } from './turn-stream';
 import { isPlainChat, type PlainChatContext } from './plain-chat';
@@ -2096,7 +2096,7 @@ export class Brain {
             // nudge the model via its function-response so it self-corrects.
             let loopNudge = '';
             if (call.name !== 'mouse_drag') {
-              const verdict = this.loopDetector.recordAndCheck(call.name, call.args, resultText);
+              const verdict = this.loopDetector.recordAndCheck(call.name, call.args, loopResultText(resultText, result.image));
               if (verdict.level === 'critical') {
                 log.warn('Loop detector abort', { ...(verdict.detail || {}), reason: verdict.reason, task_id });
                 const msg = "I'm stuck — I keep repeating the same step without making progress, so I'm stopping. Try rephrasing or a different approach.";

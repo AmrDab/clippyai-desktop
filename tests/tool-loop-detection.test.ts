@@ -3,11 +3,31 @@ import {
   ToolLoopDetector,
   exemptFromRunawayGuard,
   notRunAfterFailure,
+  loopResultText,
   failureStopsTurn,
   digestArgs,
   hashToolCall,
   hashResult,
 } from '../src/main/tool-loop-detection';
+
+describe('screenshots in the loop detector (Mac test 2026-12-18)', () => {
+  const text = 'Screenshot captured at 1024x576';
+  it('screenshots that show different screens are progress, not a loop', () => {
+    const d = new ToolLoopDetector();
+    let level = 'ok';
+    for (let i = 0; i < 8; i++) level = d.recordAndCheck('desktop_screenshot', { region: 'window' }, loopResultText(text, { data: `png-${i}` })).level;
+    expect(level).toBe('ok');
+  });
+  it('the same screen five times is still stopped', () => {
+    const d = new ToolLoopDetector();
+    let level = 'ok';
+    for (let i = 0; i < 5; i++) level = d.recordAndCheck('desktop_screenshot', { region: 'window' }, loopResultText(text, { data: 'png-same' })).level;
+    expect(level).toBe('critical');
+  });
+  it('text-only results are unchanged', () => {
+    expect(loopResultText('ok')).toBe('ok');
+  });
+});
 
 describe('runaway guard exemptions (v0.24.12)', () => {
   it('look-only tools and mouse_drag are not counted by the args-only guard', () => {

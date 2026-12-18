@@ -113,6 +113,15 @@ export function hashResult(resultText: string): string {
  * Deterministic JSON-ish serialization with sorted object keys.
  * Inlined so the module has zero dependencies. Handles cycles defensively.
  */
+/**
+ * A screenshot's text is always "Screenshot captured at …", so five screenshots in
+ * one task looked like no progress whatever they showed (Mac test 2026-12-18).
+ * Its pixels say whether anything changed: the whole image is hashed.
+ */
+export function loopResultText(text: string, image?: { data: string }): string {
+  return image?.data ? `${text}\n[image ${cheapHash(image.data)}]` : text;
+}
+
 function stableStringify(value: unknown, seen: Set<unknown> = new Set()): string {
   if (value === null) return 'null';
   const t = typeof value;
