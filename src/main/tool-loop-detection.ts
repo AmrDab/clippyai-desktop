@@ -168,11 +168,15 @@ function cheapHash(input: string): string {
  * ("3 identical calls in 6 steps") does not count them: the result-aware
  * detector below still stops a look that keeps returning the same thing.
  */
-export const LOOK_ONLY_TOOLS: ReadonlySet<string> = new Set(['desktop_screenshot', 'read_screen', 'smart_read', 'get_windows']);
+export const LOOK_ONLY_TOOLS: ReadonlySet<string> = new Set(['desktop_screenshot', 'read_screen', 'smart_read', 'get_windows', 'get_focused_element']);
 
-/** mouse_drag: drawings chain many drags. Look-only tools: see above. */
+/**
+ * mouse_drag: drawings chain many drags. wait: "click, wait 1, look" each step
+ * is a normal pace, not a loop (Mac test 2026-12-18 stopped on it).
+ * Look-only tools: see above.
+ */
 export function exemptFromRunawayGuard(tool: string): boolean {
-  return tool === 'mouse_drag' || LOOK_ONLY_TOOLS.has(tool);
+  return tool === 'mouse_drag' || tool === 'wait' || LOOK_ONLY_TOOLS.has(tool);
 }
 
 /**

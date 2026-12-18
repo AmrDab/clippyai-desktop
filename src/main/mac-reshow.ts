@@ -28,9 +28,11 @@ export function createMacReshow(deps: ReshowDeps): () => void {
   return () => {
     if (deps.platform !== 'darwin') return;
     deps.later(() => {
-      if (deps.isQuitting() || !deps.isAwake() || deps.appHidden() || deps.isVisible()) return;
+      const why = deps.isQuitting() ? 'quitting' : !deps.isAwake() ? 'asleep' : deps.appHidden() ? 'app_hidden'
+        : deps.isVisible() ? 'visible' : deps.now() - last < RESHOW_MIN_GAP_MS ? 'too_soon' : null;
+      // Mac test 2026-12-18: he hid and stayed hidden with no reshow; this says which check held it.
+      if (why) { deps.log('Window.reshow skipped', { why }); return; }
       const now = deps.now();
-      if (now - last < RESHOW_MIN_GAP_MS) return;
       last = now;
       deps.log('Window.reshow after an OS hide', {});
       deps.showInactive();

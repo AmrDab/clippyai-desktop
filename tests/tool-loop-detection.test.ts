@@ -11,7 +11,7 @@ import {
 
 describe('runaway guard exemptions (v0.24.12)', () => {
   it('look-only tools and mouse_drag are not counted by the args-only guard', () => {
-    for (const t of ['desktop_screenshot', 'read_screen', 'smart_read', 'get_windows', 'mouse_drag']) expect(exemptFromRunawayGuard(t)).toBe(true);
+    for (const t of ['desktop_screenshot', 'read_screen', 'smart_read', 'get_windows', 'get_focused_element', 'mouse_drag', 'wait']) expect(exemptFromRunawayGuard(t)).toBe(true);
   });
   it('tools that act are still counted', () => {
     for (const t of ['smart_click', 'key_press', 'type_text', 'open_app', 'mouse_click', 'shell_exec']) expect(exemptFromRunawayGuard(t)).toBe(false);
