@@ -116,6 +116,7 @@ import { checkWhatsNew, claimNamePrompt } from './whats-new';
 // entry feedback-clippy-bundle-anchors.
 import * as windowFollowMod from './window-follow';
 import * as quitState from './quit-state';
+import { createMacReshow } from './mac-reshow';
 import * as gamesMod from './games';
 import { brainSettingsStore } from './brain';
 import * as approvalMod from './approval';
@@ -546,6 +547,21 @@ function wireCloseToSleep(brainRef: Brain, mw: BrowserWindow): void {
   });
 }
 
+/** macOS can order his window out on its own while he is awake (mac-reshow.ts). */
+function wireMacReshow(brainRef: Brain, mw: BrowserWindow): void {
+  mw.on('hide', createMacReshow({
+    platform: process.platform,
+    isQuitting: () => quitState.isQuitting(),
+    isAwake: () => brainRef.getMode() === 'awake',
+    appHidden: () => app.isHidden(),
+    isVisible: () => !mw.isDestroyed() && mw.isVisible(),
+    showInactive: () => { if (!mw.isDestroyed()) mw.showInactive(); },
+    now: () => Date.now(),
+    later: (fn, ms) => { setTimeout(fn, ms); },
+    log: (msg, data) => log.info(msg, data),
+  }));
+}
+
 /** Something besides a brain task is in use: setup/Settings open, a game, an approval prompt. */
 function isBusyElsewhere(): boolean {
   return !!getOnboardingWindow() || !!getSettingsWindow()
@@ -597,6 +613,7 @@ function launchMainApp(): void {
   setupTray(mainWindow, brain);
   registerHotkey(mainWindow, brain);
   wireCloseToSleep(brain, mainWindow);
+  wireMacReshow(brain, mainWindow);
   wireDispatch(brain, mainWindow);
   initLive(brain, mainWindow);
 
@@ -695,6 +712,7 @@ function launchWithOnboarding(): void {
   setupTray(mainWindow, brain);
   registerHotkey(mainWindow, brain);
   wireCloseToSleep(brain, mainWindow);
+  wireMacReshow(brain, mainWindow);
   wireDispatch(brain, mainWindow);
   initLive(brain, mainWindow);
   gamesMod.setMainWindow(mainWindow);

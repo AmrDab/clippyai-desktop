@@ -184,6 +184,8 @@ async function init(): Promise<void> {
   };
   // Power: the mic button talks to Live mode (main decides; false = use the recorder).
   bubbleCtrl.micIntercept = async () => (await window.clippy.liveMic?.()) === true;
+  // Mac test 2026-12-17: the voice key pressed while he was still talking sent his own words.
+  bubbleCtrl.onVoiceStart = () => tts.stop();
 
   // v0.21 — seed the chat panel with the persisted conversation (main's
   // conversation-history.json) so "Keeps history" survives a restart.

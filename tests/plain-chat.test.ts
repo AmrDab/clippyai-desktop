@@ -36,6 +36,8 @@ describe('isPlainChat — full', () => {
     'look up the weather in Paris',
     'go to my inbox',
     'remind me at 5 to call mom',
+    'remember my favourite colour is green',
+    'please memorize that my dog is called Biscuit',
     'set a timer for 10 minutes',
     'turn off wifi',
     'make a folder called Taxes',

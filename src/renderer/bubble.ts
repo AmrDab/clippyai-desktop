@@ -79,6 +79,8 @@ export class BubbleController {
   private micBtn: HTMLButtonElement | null;
   /** Live mode (Power) takes the mic button; returns true when it handled the click. */
   micIntercept: (() => Promise<boolean>) | null = null;
+  /** Runs as dictation starts: main.ts stops his speech so the mic never records his own reply. */
+  onVoiceStart: (() => void) | null = null;
   /** Live mode's mic is open: same look as recording. */
   setLiveListening(on: boolean): void { this.micBtn?.classList.toggle('recording', on); }
   private micLevel: HTMLElement | null;
@@ -1203,6 +1205,7 @@ export class BubbleController {
   async startVoice(): Promise<void> {
     if (!this.voiceEnabled) return;
     if (this.isRecording()) return;
+    this.onVoiceStart?.();
     this.show(true);
     if (this.state === 'compact') this.setState('standard');
     if (this.inputArea.classList.contains('hidden')) this.toggleInput();

@@ -29,6 +29,9 @@ const ACTION_VERBS = new Set([
   'open', 'close', 'click', 'type', 'send', 'email', 'mail', 'reply', 'move', 'copy', 'paste', 'delete',
   'rename', 'save', 'download', 'install', 'run', 'launch', 'start', 'play', 'search', 'find', 'browse',
   'book', 'buy', 'schedule', 'remind', 'set', 'change', 'fix', 'create',
+  // The remember tool is not on a light turn: "remember my favourite colour is green" got
+  // "Noted" with nothing saved (Mac test 2026-12-17).
+  'remember', 'memorize', 'memorise',
 ]);
 const IRREGULAR: Record<string, string> = { sent: 'send', found: 'find', bought: 'buy', ran: 'run' };
 // Screen / deictic words: the message points at something on the computer.
