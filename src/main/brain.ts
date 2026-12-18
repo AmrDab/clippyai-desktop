@@ -3732,7 +3732,7 @@ ${typingLine}`;
       // field) get the previous unfiltered behavior — backwards-compatible.
       // user_name: the sanitized first name, so Free chats (which get no profile) can still use it.
       const userName = sanitizeUserName(getUserProfile().Name);
-      req.write(JSON.stringify({ contents: pruned, tool_tiers: buildToolTiers(), mail_env, installed_skills, mcp_chrome, platform: process.platform, caps, ...(userName ? { user_name: userName } : {}), ...opts, ...(live ? { stream: true } : {}) }));
+      req.write(JSON.stringify({ contents: pruned, tool_tiers: buildToolTiers(), mail_env, installed_skills, mcp_chrome, platform: process.platform, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, caps, ...(userName ? { user_name: userName } : {}), ...opts, ...(live ? { stream: true } : {}) }));
       req.end();
     });
   }
