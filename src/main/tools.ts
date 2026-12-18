@@ -5728,7 +5728,10 @@ export async function executeTool(tool: string, params: Record<string, unknown> 
   const isInputTool = INPUT_GENERATING_TOOLS.has(tool);
   if (isInputTool) {
     try {
-      userTakeover.noteClippyInput(tool);
+      // Held open while the tool runs (up to 30 s): smart_type through clawdcursor
+      // typed 2.6 s in and its own keys cancelled the task as a takeover (Mac test
+      // 2026-12-18). noteClippyInput() after dispatch starts the normal window again.
+      userTakeover.noteClippyInputFor(tool, 30_000);
       userTakeover.arm();
     } catch { /* monitor may not be active outside of a task */ }
   }
