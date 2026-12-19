@@ -5752,6 +5752,8 @@ export async function executeTool(tool: string, params: Record<string, unknown> 
       userTakeover.noteClippyInputFor(tool, viaHands ? 75_000 : 30_000);
       userTakeover.arm();
     } catch { /* monitor may not be active outside of a task */ }
+    // From here the flying cursor rides the real pointer, once it moves (task-cursor.ts).
+    try { taskCursor.noteInput(); } catch { /* no task running */ }
   }
 
   const startTime = Date.now();

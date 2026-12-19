@@ -1,23 +1,22 @@
 /**
- * task-cursor.ts — while a task runs, Clippy IS the cursor.
+ * task-cursor.ts — while a task runs, Clippy rides the real mouse pointer.
  *
- * His window flies to the screen spot of each action he takes (a click, a
- * drag, a typed field) and, when the task ends (done, failed or Stop), glides
- * back to EXACTLY where it started. Windows and macOS; elsewhere every call is
- * a no-op.
+ * Once Clippy himself starts driving input in a task (noteInput, called when an
+ * input tool is dispatched) and the pointer then moves, his window follows the
+ * pointer (the sprite's ANCHOR on it; getCursorScreenPoint is already DIP, the
+ * space placeOn works in), polled at ~30 Hz. Before that he stays home, so a
+ * pure question, or a task that only presses buttons by name, never moves him.
+ * He never chases the user: a user who grabs the mouse cancels the task
+ * (user-takeover.ts) and he goes home. When the task ends (done, failed or
+ * Stop) he glides back to EXACTLY where he started. Windows and macOS;
+ * elsewhere every call is a no-op.
  *
- * Coordinates: Windows mouse tools and UIA bounds are physical pixels, converted
- * with screen.screenToDipPoint. On macOS every action point (CGEvent clicks,
- * AX bounds, Vision OCR boxes) is already a global point with a top-left
- * origin, which is Electron's DIP space, so the conversion is the identity
- * (screenToDipPoint is Windows-only in Electron).
+ * On Windows the pointer itself turns into a Clippy-styled one while he rides
+ * it (task-pointer.ts) and is put back at the end. macOS cannot restyle the
+ * system pointer: he only rides along.
  *
- * This is NOT the 0.24.9 behaviour of trailing the user's own mouse
- * (task-follow.ts explains why the owner hated that): he only moves to points
- * Clippy's own tools act on, and the user's cursor is never followed.
- *
- * He lands ON the spot (the cursor sits on him). While his own action runs his
- * window lets mouse input pass through, so a click or drag lands on the app.
+ * While he rides (and while one of his own actions runs) his window lets mouse
+ * input pass through, so a click or drag lands on the app, not on him.
  *
  * Own screen captures: he stays out of Clippy's OWN captures but remains in
  * screen recordings. Protection is therefore switched on only around each
@@ -33,6 +32,7 @@
 import { screen } from 'electron';
 import { createLogger } from './logger';
 import type { ToolResult } from './types/tool-result';
+import { taskPointer } from './task-pointer';
 
 export interface Rect { x: number; y: number; width: number; height: number }
 export interface Pt { x: number; y: number }
@@ -43,13 +43,17 @@ export interface CursorWindow {
   setBounds(r: Rect): void;
   setContentProtection(enable: boolean): void;
   /** Let the OS pass mouse input through the window (his own drags/clicks never land on him). */
-  setIgnoreMouseEvents(ignore: boolean): void;
+  setIgnoreMouseEvents(ignore: boolean, options?: { forward?: boolean }): void;
 }
 
 export interface TaskCursorDeps {
   platform: string;
-  /** Physical screen pixels -> DIP (Electron screen.screenToDipPoint). May throw. */
-  toDip(p: Pt): Pt;
+  /** The real mouse pointer, in DIP (Electron screen.getCursorScreenPoint). May throw. */
+  pointer(): Pt;
+  /** The Clippy-styled system pointer (Windows; a no-op elsewhere). */
+  pointerStyle: { begin(): Promise<void>; end(): Promise<void> };
+  /** Poll interval of the pointer while he rides it (~30 Hz). */
+  followMs: number;
   /** Work area of the display nearest this DIP point. */
   workAreaAt(dip: Pt): Rect;
   log: { info(msg: string, data?: unknown): void };
@@ -97,61 +101,13 @@ export function placeOn(point: Pt, size: { width: number; height: number }, wa: 
 
 const easeInOut = (k: number): number => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
 
-// ── Which tools act at a point ───────────────────────────────────────────────
+// ── Which tools act where he sits ────────────────────────────────────────────
 
-const num = (v: unknown): number | null => (v === undefined || v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
-
-function xyOf(params: Record<string, unknown>, xk = 'x', yk = 'y'): Pt | null {
-  const x = num(params[xk]); const y = num(params[yk]);
-  return x === null || y === null ? null : { x: Math.round(x), y: Math.round(y) };
-}
-
-const POINT_BEFORE = new Set(['mouse_click', 'mouse_double_click', 'mouse_triple_click', 'mouse_right_click', 'mouse_hover']);
-const POINT_AFTER = new Set(['smart_click', 'smart_type', 'invoke_element']);
-/** Through clawdcursor these name their point in the result text (see pointFromText). */
-const POINT_IN_TEXT = new Set(['smart_click', 'invoke_element']);
-
-/**
- * The click point in a clawdcursor result: "Clicked "Send" via OCR (matched "Send" at 812,640)",
- * "... via a11y bounds (coordinate fallback at 400,300)". A press by accessibility
- * name ("Invoked [Button] "Send" via a11y.") names no point: null, he stays put.
- */
-function pointFromText(text: string): Pt | null {
-  if (!text || text.startsWith('(')) return null;
-  let last: RegExpExecArray | null = null;
-  // "... at 812,640" (OCR / bounds) or "... via coordinate fallback (400,300)" (invoke_element).
-  for (const m of text.matchAll(/(?:\bat |fallback(?: after error)? \()(-?\d+),(-?\d+)\b/g)) last = m;
-  return last ? { x: Number(last[1]), y: Number(last[2]) } : null;
-}
-
-/**
- * Physical-pixel point(s) known from the arguments before the action runs.
- * mouse_scroll without an explicit x,y (the 640,400 default) has none.
- */
-export function pointsBefore(tool: string, params: Record<string, unknown>): { start: Pt | null; end: Pt | null } {
-  if (POINT_BEFORE.has(tool) || tool === 'mouse_scroll') return { start: xyOf(params), end: null };
-  if (tool === 'mouse_drag') return { start: xyOf(params, 'startX', 'startY'), end: xyOf(params, 'endX', 'endY') };
-  return { start: null, end: null };
-}
-
-/**
- * smart_click / smart_type learn their point from the result: the UIA bounds
- * centre (physical pixels) or the OCR click point, both from the receipt.
- */
-export function pointAfter(tool: string, result: ToolResult | undefined): Pt | null {
-  if (!POINT_AFTER.has(tool) || !result) return null;
-  if (!result.receipt) return POINT_IN_TEXT.has(tool) ? pointFromText(result.text) : null;
-  const rc = result.receipt;
-  if (rc.executed !== true || rc.status === 'error') return null;
-  const ev = rc.evidence as { bounds?: Partial<Rect>; coords?: Partial<Pt> };
-  const b = ev.bounds;
-  if (b && num(b.x) !== null && num(b.y) !== null && num(b.width) !== null && num(b.height) !== null) {
-    return { x: Math.round(b.x! + b.width! / 2), y: Math.round(b.y! + b.height! / 2) };
-  }
-  const c = ev.coords;
-  if (c && num(c.x) !== null && num(c.y) !== null) return { x: Math.round(c.x!), y: Math.round(c.y!) };
-  return POINT_IN_TEXT.has(tool) ? pointFromText(result.text) : null;
-}
+/** Tools whose action can land on the spot he sits on: his window ignores the mouse while they run. */
+const ACTS_AT_POINT = new Set([
+  'mouse_click', 'mouse_double_click', 'mouse_triple_click', 'mouse_right_click', 'mouse_hover', 'mouse_scroll', 'mouse_drag',
+  'smart_click', 'smart_type', 'invoke_element',
+]);
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
@@ -166,6 +122,12 @@ export function createTaskCursor(deps: TaskCursorDeps) {
   let cancelGlide: (() => void) | null = null;
   let endPromise: Promise<void> = Promise.resolve();
   let protectDepth = 0;
+  // Riding the pointer (see the header): armed by noteInput, on once the pointer moves.
+  let inputStarted = false;
+  let following = false;
+  let arriving = false;
+  let lastPt: Pt | null = null;
+  let followTimer: ReturnType<typeof setInterval> | null = null;
 
   const alive = (w: CursorWindow | null): w is CursorWindow => !!w && !w.isDestroyed();
 
@@ -244,21 +206,13 @@ export function createTaskCursor(deps: TaskCursorDeps) {
     } catch { /* never fail a task over this */ }
   }
 
-  /** Same, for the point a tool reports: physical pixels on Windows, global points on macOS (see toDip). */
-  async function moveToPhysical(p: Pt, tool = ''): Promise<void> {
-    if (!active) return;
-    let dip: Pt;
-    try { dip = deps.toDip(p); } catch { return; }
-    if (!Number.isFinite(dip?.x) || !Number.isFinite(dip?.y)) return;
-    return moveTo({ x: Math.round(dip.x), y: Math.round(dip.y) }, tool);
-  }
-
   /**
    * Glide home and finish on the exact saved bounds. Idempotent; safe on every
    * exit path. If a bubble has resized him meanwhile he is put back at the
    * same bottom-right corner (the bubble grows from that corner).
    */
   function end(): Promise<void> {
+    stopFollowing();
     if (!active) return endPromise;
     active = false;
     const w = win; const h = home;
@@ -286,30 +240,70 @@ export function createTaskCursor(deps: TaskCursorDeps) {
   }
 
   /**
-   * Run one tool call with the cursor: fly to a point known from its
-   * arguments BEFORE it runs, or to one learned from its result AFTER.
+   * Clippy has started driving input in this task (an input tool is being
+   * dispatched): from here the pointer is followed once it moves. The pointer
+   * at this moment is the baseline, so only a move he makes counts.
    */
-  async function aroundTool(tool: string, params: Record<string, unknown>, run: () => Promise<ToolResult>): Promise<ToolResult> {
+  function noteInput(): void {
+    if (!active || inputStarted || !on) return;
+    inputStarted = true;
+    try { lastPt = deps.pointer(); } catch { lastPt = null; }
+    followTimer = setInterval(tick, deps.followMs);
+    (followTimer as { unref?: () => void }).unref?.();
+  }
+
+  function tick(): void {
+    if (!active || !alive(win) || arriving) return;
+    let p: Pt;
+    try { p = deps.pointer(); } catch { return; }
+    if (!Number.isFinite(p?.x) || !Number.isFinite(p?.y)) return;
+    if (lastPt && p.x === lastPt.x && p.y === lastPt.y) return; // only act when it changed
+    const first = !following;
+    lastPt = p;
+    if (first) {
+      following = true;
+      try { win.setIgnoreMouseEvents(true, { forward: true }); } catch { /* best effort */ }
+      void deps.pointerStyle.begin().catch(() => { /* logged by task-pointer */ });
+      deps.log.info('Task.cursor', { event: 'follow_start', point: p });
+      // First he flies to the pointer; ticks wait until he is there.
+      arriving = true;
+      void moveTo(p, 'follow').finally(() => { arriving = false; });
+      return;
+    }
+    try {
+      const cur = win.getBounds();
+      const t = placeOn(p, cur, deps.workAreaAt(p));
+      if (t.x !== cur.x || t.y !== cur.y) put(win, t);
+    } catch { /* never fail a task over this */ }
+  }
+
+  /** Stop riding: the polling, the pass-through and the Clippy pointer. Idempotent, safe on every exit path. */
+  function stopFollowing(): void {
+    if (followTimer) { clearInterval(followTimer); followTimer = null; }
+    const was = following;
+    inputStarted = false; following = false; arriving = false; lastPt = null;
+    if (was) {
+      try { if (alive(win)) win.setIgnoreMouseEvents(false); } catch { /* window gone */ }
+      deps.log.info('Task.cursor', { event: 'follow_stop' });
+    }
+    // Always asked: a task that never moved the pointer has nothing to restore (no-op there).
+    void deps.pointerStyle.end().catch(() => { /* logged by task-pointer */ });
+  }
+
+  /**
+   * Run one tool call: while an action that can land on the spot he sits on
+   * runs, his window lets the mouse through; while he rides the pointer it
+   * already does.
+   */
+  async function aroundTool(tool: string, _params: Record<string, unknown>, run: () => Promise<ToolResult>): Promise<ToolResult> {
     if (!active) return run();
-    const pts = pointsBefore(tool, params);
-    if (pts.start) await moveToPhysical(pts.start, tool);
-    // He sits on the spot he acts on (and a drag's path can cross him): while
-    // his own action runs, mouse input passes through him to the app. smart_*
-    // too: their OCR fallback is a real click, maybe where he still sits.
-    const w = pts.start || POINT_AFTER.has(tool) ? win : null;
-    let result: ToolResult;
+    const w = ACTS_AT_POINT.has(tool) && !following ? win : null;
     try {
       try { if (alive(w)) w.setIgnoreMouseEvents(true); } catch { /* best effort */ }
-      result = await run();
+      return await run();
     } finally {
-      try { if (alive(w)) w.setIgnoreMouseEvents(false); } catch { /* window gone */ }
+      try { if (alive(w) && !following) w.setIgnoreMouseEvents(false); } catch { /* window gone */ }
     }
-    if (pts.end) void moveToPhysical(pts.end, tool);
-    else if (!pts.start) {
-      const p = pointAfter(tool, result);
-      if (p) void moveToPhysical(p, tool);
-    }
-    return result;
   }
 
   /**
@@ -335,21 +329,18 @@ export function createTaskCursor(deps: TaskCursorDeps) {
     }
   }
 
-  return { begin, end, moveTo, moveToPhysical, aroundTool, withCaptureProtection, isActive: () => active };
+  return { begin, end, moveTo, noteInput, aroundTool, withCaptureProtection, isActive: () => active, isFollowing: () => following };
 }
 
 // ── Production wiring ────────────────────────────────────────────────────────
 
 const log = createLogger('TaskCursor');
 
-/** Tool-reported point -> DIP: macOS points already are DIP; Windows physical pixels are converted. */
-export function toDipFor(platform: string, fromPhysical: (p: Pt) => Pt): (p: Pt) => Pt {
-  return platform === 'darwin' ? (p) => p : fromPhysical;
-}
-
 export const taskCursor = createTaskCursor({
   platform: process.platform,
-  toDip: toDipFor(process.platform, (p) => screen.screenToDipPoint(p)),
+  pointer: () => screen.getCursorScreenPoint(),
+  pointerStyle: taskPointer,
+  followMs: 33,
   workAreaAt: (dip) => screen.getDisplayNearestPoint(dip).workArea,
   log,
   protectionSettleMs: 60,

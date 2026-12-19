@@ -1441,7 +1441,7 @@ export class Brain {
       try { taskFollow.begin(this.win); } catch (err) {
         log.warn('task-follow begin failed (non-fatal)', serializeErr(err));
       }
-      // He flies to each action's spot and glides home when the task ends (Windows only).
+      // Once he drives input he rides the real pointer; he glides home when the task ends (Windows and macOS).
       try { taskCursor.begin(this.win); } catch { /* non-fatal */ }
       this.taskOutcome = 'done';
 

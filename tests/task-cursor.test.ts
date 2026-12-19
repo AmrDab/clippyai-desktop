@@ -7,7 +7,7 @@ vi.mock('../src/main/logger', () => ({
   serializeErr: (e: unknown) => e,
 }));
 
-import { createTaskCursor, toDipFor, placeOn, anchorOffset, ANCHOR, SPRITE, pointsBefore, pointAfter, type Rect, type Pt, type CursorWindow } from '../src/main/task-cursor';
+import { createTaskCursor, placeOn, anchorOffset, ANCHOR, SPRITE, type Rect, type Pt, type CursorWindow } from '../src/main/task-cursor';
 
 const WA: Rect = { x: 0, y: 0, width: 1920, height: 1040 };
 const SIZE = { width: 140, height: 110 };
@@ -19,25 +19,34 @@ function fakeWin(start: Rect) {
   let destroyed = false;
   const protection: boolean[] = [];
   const passThrough: boolean[] = [];
-  const w: CursorWindow & { sets: Rect[]; drag(r: Rect): void; destroy(): void; protection: boolean[]; passThrough: boolean[] } = {
+  const forward: boolean[] = [];
+  const w: CursorWindow & { sets: Rect[]; drag(r: Rect): void; destroy(): void; protection: boolean[]; passThrough: boolean[]; forward: boolean[] } = {
     isDestroyed: () => destroyed,
     getBounds: () => ({ ...b }),
     setBounds: (r) => { b = { ...r }; w.sets.push({ ...r }); },
     setContentProtection: (f) => { protection.push(f); },
-    setIgnoreMouseEvents: (f) => { passThrough.push(f); },
+    setIgnoreMouseEvents: (f, o) => { passThrough.push(f); if (o?.forward) forward.push(true); },
     sets: [],
     protection,
     passThrough,
+    forward,
     drag: (r) => { b = { ...r }; }, // the user's own drag: no setBounds from us
     destroy: () => { destroyed = true; },
   };
   return w;
 }
 
+/** The real pointer (DIP) and the Clippy-styled pointer, as fakes. */
+const mouse: Pt = { x: 0, y: 0 };
+const style = { calls: [] as string[], begin: async () => { style.calls.push('begin'); }, end: async () => { style.calls.push('end'); } };
+const FOLLOW_MS = 33;
+
 function make(over: Partial<Parameters<typeof createTaskCursor>[0]> = {}) {
   return createTaskCursor({
     platform: 'win32',
-    toDip: (p) => p,
+    pointer: () => ({ ...mouse }),
+    pointerStyle: style,
+    followMs: FOLLOW_MS,
     workAreaAt: () => WA,
     log: { info() {} },
     protectionSettleMs: 0,
@@ -45,7 +54,7 @@ function make(over: Partial<Parameters<typeof createTaskCursor>[0]> = {}) {
   });
 }
 
-beforeEach(() => { vi.useFakeTimers(); });
+beforeEach(() => { vi.useFakeTimers(); mouse.x = 0; mouse.y = 0; style.calls.length = 0; });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('placeOn: he lands on the point', () => {
@@ -80,32 +89,6 @@ describe('placeOn: he lands on the point', () => {
   it('the anchor is inside the sprite box', () => {
     expect(ANCHOR.x).toBeGreaterThan(0); expect(ANCHOR.x).toBeLessThan(SPRITE.width);
     expect(ANCHOR.y).toBeGreaterThan(0); expect(ANCHOR.y).toBeLessThan(SPRITE.height);
-  });
-});
-
-describe('which tools act at a point', () => {
-  it('args known before: clicks, hover, drag, scroll with x,y', () => {
-    expect(pointsBefore('mouse_click', { x: 10, y: 20 })).toEqual({ start: { x: 10, y: 20 }, end: null });
-    expect(pointsBefore('mouse_double_click', { x: '5', y: 6 }).start).toEqual({ x: 5, y: 6 });
-    expect(pointsBefore('mouse_hover', { x: 1, y: 2 }).start).toEqual({ x: 1, y: 2 });
-    expect(pointsBefore('mouse_drag', { startX: 1, startY: 2, endX: 30, endY: 40 })).toEqual({ start: { x: 1, y: 2 }, end: { x: 30, y: 40 } });
-    expect(pointsBefore('mouse_scroll', { x: 7, y: 8 }).start).toEqual({ x: 7, y: 8 });
-  });
-  it('no point: default scroll, typing, keys, screenshots', () => {
-    for (const t of ['mouse_scroll', 'type_text', 'key_press', 'desktop_screenshot', 'smart_click']) {
-      expect(pointsBefore(t, {})).toEqual({ start: null, end: null });
-    }
-    expect(pointsBefore('mouse_click', { x: 'abc', y: 1 }).start).toBeNull();
-  });
-  const rc = (evidence: Record<string, unknown>, over: Record<string, unknown> = {}) => ({ text: '', receipt: { executed: true, status: 'verified', evidence, ...over } }) as never;
-  it('after: UIA bounds centre, or the OCR click point; nothing when it did not run', () => {
-    expect(pointAfter('smart_click', rc({ bounds: { x: 100, y: 200, width: 40, height: 20 } }))).toEqual({ x: 120, y: 210 });
-    expect(pointAfter('smart_click', rc({ coords: { x: 55, y: 66 } }))).toEqual({ x: 55, y: 66 });
-    expect(pointAfter('smart_type', rc({ bounds: { x: 0, y: 0, width: 10, height: 10 } }))).toEqual({ x: 5, y: 5 });
-    expect(pointAfter('smart_click', rc({ coords: { x: 1, y: 1 } }, { executed: false }))).toBeNull();
-    expect(pointAfter('smart_click', rc({ coords: { x: 1, y: 1 } }, { status: 'error' }))).toBeNull();
-    expect(pointAfter('smart_click', { text: 'x' } as never)).toBeNull();
-    expect(pointAfter('mouse_click', rc({ coords: { x: 1, y: 1 } }))).toBeNull();
   });
 });
 
@@ -199,18 +182,6 @@ describe('lifecycle', () => {
     await expect(tc.end()).resolves.toBeUndefined();
   });
 
-  it('physical points go through the injected DIP converter (and a throwing one skips the move)', async () => {
-    const tc = make({ toDip: (p) => ({ x: p.x / 2, y: p.y / 2 }) }); const w = fakeWin(HOME);
-    tc.begin(w);
-    void tc.moveToPhysical({ x: 800, y: 600 });
-    await vi.advanceTimersByTimeAsync(500);
-    expect(w.getBounds()).toEqual(on(400, 300));
-    const tc2 = make({ toDip: () => { throw new Error('no'); } }); const w2 = fakeWin(HOME);
-    tc2.begin(w2);
-    await tc2.moveToPhysical({ x: 1, y: 1 });
-    expect(w2.sets).toHaveLength(0);
-  });
-
   it('a drag by the user mid-task makes his drop spot the new home', async () => {
     const tc = make(); const w = fakeWin(HOME);
     tc.begin(w);
@@ -238,72 +209,148 @@ describe('lifecycle', () => {
   });
 });
 
-describe('aroundTool order', () => {
+describe('aroundTool', () => {
   const HOME: Rect = { x: 1760, y: 920, width: 140, height: 110 };
-  it('mouse_click: moves first, then runs the action', async () => {
-    const tc = make(); const w = fakeWin(HOME);
-    tc.begin(w);
-    let atRun: Rect | null = null;
-    const p = tc.aroundTool('mouse_click', { x: 400, y: 300 }, async () => { atRun = w.getBounds(); return { text: 'ok' }; });
-    await vi.advanceTimersByTimeAsync(500);
-    await p;
-    expect(atRun).toEqual(on(400, 300));
-  });
-  it('smart_click: runs the action first, then moves to where it landed', async () => {
-    const tc = make(); const w = fakeWin(HOME);
-    tc.begin(w);
-    let atRun: Rect | null = null;
-    const p = tc.aroundTool('smart_click', { target: 'Save' }, async () => {
-      atRun = w.getBounds();
-      return { text: 'ok', receipt: { executed: true, status: 'verified', evidence: { bounds: { x: 600, y: 500, width: 100, height: 40 } } } } as never;
-    });
-    await p;
-    expect(atRun).toEqual(HOME);
-    await vi.advanceTimersByTimeAsync(500);
-    expect(w.getBounds()).toEqual(on(650, 520));
-  });
-  it('mouse_drag: start before, end after; type_text: he stays put', async () => {
-    const tc = make(); const w = fakeWin(HOME);
-    tc.begin(w);
-    let atRun: Rect | null = null;
-    const p = tc.aroundTool('mouse_drag', { startX: 100, startY: 100, endX: 900, endY: 700 }, async () => { atRun = w.getBounds(); return { text: 'ok' }; });
-    await vi.advanceTimersByTimeAsync(500);
-    await p;
-    expect(atRun).toEqual(on(100, 100));
-    await vi.advanceTimersByTimeAsync(500);
-    expect(w.getBounds()).toEqual(on(900, 700));
-    const n = w.sets.length;
-    await tc.aroundTool('type_text', { text: 'hi' }, async () => ({ text: 'ok' }));
-    expect(w.sets.length).toBe(n);
-  });
-  it('an action that throws still propagates, inactive just runs it', async () => {
+  it('an action runs as is; inactive just runs it; a throw propagates', async () => {
     const tc = make();
     await expect(tc.aroundTool('mouse_click', { x: 1, y: 1 }, async () => ({ text: 'inactive' }))).resolves.toEqual({ text: 'inactive' });
     const w = fakeWin(HOME); tc.begin(w);
-    const p = tc.aroundTool('key_press', {}, async () => { throw new Error('boom'); });
-    await expect(p).rejects.toThrow('boom');
+    await expect(tc.aroundTool('key_press', {}, async () => { throw new Error('boom'); })).rejects.toThrow('boom');
   });
-  it('his own action passes through him (he sits on the spot; a drag path can cross him)', async () => {
+  it('a click-type action passes through him while it runs (he sits home, maybe on the spot); typing does not', async () => {
     const tc = make(); const w = fakeWin(HOME);
     tc.begin(w);
-    let duringRun: boolean[] = [];
-    // A stroke heading down-right from where he sits.
-    const p = tc.aroundTool('mouse_drag', { startX: 400, startY: 300, endX: 460, endY: 350 }, async () => { duringRun = [...w.passThrough]; return { text: 'ok' }; });
-    await vi.advanceTimersByTimeAsync(500);
-    await p;
-    expect(duringRun).toEqual([true]);
+    let during: Array<[boolean, unknown]> = [];
+    await tc.aroundTool('mouse_drag', { startX: 1, startY: 1, endX: 9, endY: 9 }, async () => { during = [...w.passThrough]; return { text: 'ok' }; });
+    expect(during).toEqual([true]);
     expect(w.passThrough).toEqual([true, false]);
-    // Restored even when the action throws.
-    const q = tc.aroundTool('mouse_click', { x: 500, y: 400 }, async () => { throw new Error('boom'); });
-    const settled = expect(q).rejects.toThrow('boom');
-    await vi.advanceTimersByTimeAsync(500);
-    await settled;
-    expect(w.passThrough).toEqual([true, false, true, false]);
-    // smart_click too (its OCR fallback is a real click); typing does not.
+    await expect(tc.aroundTool('mouse_click', { x: 5, y: 5 }, async () => { throw new Error('boom'); })).rejects.toThrow('boom');
+    expect(w.passThrough).toEqual([true, false, true, false]); // restored even on a throw
     await tc.aroundTool('smart_click', { target: 'Save' }, async () => ({ text: 'ok' }));
-    expect(w.passThrough).toEqual([true, false, true, false, true, false]);
+    await tc.aroundTool('invoke_element', { name: 'Save' }, async () => ({ text: 'ok' }));
+    expect(w.passThrough.length).toBe(8);
     await tc.aroundTool('type_text', { text: 'hi' }, async () => ({ text: 'ok' }));
-    expect(w.passThrough.length).toBe(6);
+    expect(w.passThrough.length).toBe(8);
+  });
+  it('it never moves him: flying to a tool\'s point is gone', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w);
+    await tc.aroundTool('mouse_click', { x: 400, y: 300 }, async () => ({ text: 'ok' }));
+    await tc.aroundTool('smart_click', { target: 'x' }, async () => ({ text: 'Clicked "x" via OCR (matched "x" at 812,640)' }));
+    expect(w.sets).toHaveLength(0);
+  });
+});
+
+describe('riding the real pointer', () => {
+  const HOME: Rect = { x: 1760, y: 920, width: 140, height: 110 };
+  const moveMouse = async (x: number, y: number, ms = 600): Promise<void> => { mouse.x = x; mouse.y = y; await vi.advanceTimersByTimeAsync(ms); };
+
+  it('he stays home until Clippy drives input: a moving pointer alone does nothing', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w);
+    await moveMouse(500, 400);
+    await moveMouse(700, 300);
+    expect(w.sets).toHaveLength(0);
+    expect(tc.isFollowing()).toBe(false);
+    expect(style.calls).toEqual([]);
+  });
+
+  it('after input began he follows only once the pointer has moved; the sprite anchor sits on it', async () => {
+    mouse.x = 300; mouse.y = 200;
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w);
+    tc.noteInput();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(w.sets).toHaveLength(0); // the pointer has not moved since: he stays home
+    expect(tc.isFollowing()).toBe(false);
+    await moveMouse(500, 400);
+    expect(tc.isFollowing()).toBe(true);
+    expect(w.getBounds()).toEqual(on(500, 400));
+    await moveMouse(900, 650, 100);
+    expect(w.getBounds()).toEqual(on(900, 650));
+  });
+
+  it('only acts when the pointer changed', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w); tc.noteInput();
+    await moveMouse(500, 400);
+    const n = w.sets.length;
+    await vi.advanceTimersByTimeAsync(1000); // pointer still
+    expect(w.sets.length).toBe(n);
+  });
+
+  it('the Clippy pointer is switched on when he starts riding, never for a task that did not move it', async () => {
+    const quiet = make(); const w0 = fakeWin(HOME);
+    quiet.begin(w0); quiet.noteInput();
+    await vi.advanceTimersByTimeAsync(500);
+    await quiet.end();
+    expect(style.calls).toEqual(['end']); // nothing to restore: a no-op there
+    style.calls.length = 0;
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w); tc.noteInput();
+    await moveMouse(500, 400);
+    expect(style.calls).toEqual(['begin']);
+  });
+
+  it('his window lets the mouse through while he rides, and is restored afterwards', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w); tc.noteInput();
+    await moveMouse(500, 400);
+    expect(w.passThrough).toEqual([true]);
+    expect(w.forward).toEqual([true]);
+    // an action while riding does not toggle it
+    await tc.aroundTool('mouse_click', { x: 5, y: 5 }, async () => ({ text: 'ok' }));
+    expect(w.passThrough).toEqual([true]);
+    const e = tc.end();
+    await vi.advanceTimersByTimeAsync(600);
+    await e;
+    expect(w.passThrough).toEqual([true, false]);
+  });
+
+  it('at the end he stops polling, the pointer is restored, and he glides to the exact home', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w); tc.noteInput();
+    await moveMouse(500, 400);
+    const e = tc.end();
+    expect(style.calls).toEqual(['begin', 'end']);
+    await vi.advanceTimersByTimeAsync(600);
+    await e;
+    expect(w.getBounds()).toEqual(HOME);
+    expect(tc.isFollowing()).toBe(false);
+    const n = w.sets.length;
+    await moveMouse(100, 100, 500); // polling is over
+    expect(w.sets.length).toBe(n);
+  });
+
+  it('input noted outside a task, or after the task ended, starts nothing', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.noteInput(); // no task yet
+    tc.begin(w);
+    await moveMouse(500, 400);
+    expect(tc.isFollowing()).toBe(false);
+    tc.noteInput();
+    await tc.end();
+    tc.noteInput();
+    await moveMouse(10, 10);
+    expect(w.sets).toHaveLength(0);
+  });
+
+  it('a throwing pointer or a destroyed window never fails the task', async () => {
+    const tc = make({ pointer: () => { throw new Error('no screen'); } }); const w = fakeWin(HOME);
+    tc.begin(w); tc.noteInput();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(w.sets).toHaveLength(0);
+    const tc2 = make(); const w2 = fakeWin(HOME);
+    tc2.begin(w2); tc2.noteInput(); w2.destroy();
+    await moveMouse(500, 400);
+    await expect(tc2.end()).resolves.toBeUndefined();
+  });
+
+  it('no task cursor off Windows/macOS', async () => {
+    const tc = make({ platform: 'linux' }); const w = fakeWin(HOME);
+    tc.begin(w); tc.noteInput();
+    await moveMouse(500, 400);
+    expect(w.sets).toHaveLength(0);
   });
 });
 
@@ -350,19 +397,14 @@ describe('macOS', () => {
   const HOME: Rect = { x: 1760, y: 920, width: 140, height: 110 };
   const mac = () => make({ platform: 'darwin' });
 
-  it('toDip is the identity on darwin (points are DIP) and the converter elsewhere', () => {
-    const conv = vi.fn((p: Pt) => ({ x: p.x / 2, y: p.y / 2 }));
-    expect(toDipFor('darwin', conv)({ x: 800, y: 600 })).toEqual({ x: 800, y: 600 });
-    expect(conv).not.toHaveBeenCalled();
-    expect(toDipFor('win32', conv)({ x: 800, y: 600 })).toEqual({ x: 400, y: 300 });
-  });
-
-  it('flies to a point and glides home to the exact saved bounds', async () => {
+  it('rides the pointer once he drives input and glides home to the exact saved bounds', async () => {
     const tc = mac(); const w = fakeWin(HOME);
     tc.begin(w);
     expect(tc.isActive()).toBe(true);
-    void tc.moveToPhysical({ x: 400, y: 300 }, 'mouse_click'); // global points: no scaling
-    await vi.advanceTimersByTimeAsync(500);
+    tc.noteInput();
+    mouse.x = 400; mouse.y = 300; // global points are DIP on macOS: no conversion
+    await vi.advanceTimersByTimeAsync(600);
+    expect(style.calls).toEqual(['begin']); // the pointer swap is Windows-only: task-pointer.ts is a no-op on darwin
     expect(w.getBounds()).toEqual(on(400, 300));
     const e = tc.end();
     await vi.advanceTimersByTimeAsync(500);
@@ -389,26 +431,6 @@ describe('macOS', () => {
     expect(w.getBounds()).toEqual(HOME);
   });
 
-  it('a mouse tool call moves him, with pass-through around the action', async () => {
-    const tc = mac(); const w = fakeWin(HOME);
-    tc.begin(w);
-    const run = tc.aroundTool('mouse_click', { x: 400, y: 300 }, async () => ({ text: 'Clicked at (400,300)' }));
-    await vi.advanceTimersByTimeAsync(500);
-    await run;
-    expect(w.getBounds()).toEqual(on(400, 300));
-    expect(w.passThrough).toEqual([true, false]);
-  });
-
-  it('an AX smart_click receipt (bounds in points) moves him to the element centre', async () => {
-    const tc = mac(); const w = fakeWin(HOME);
-    tc.begin(w);
-    const result = { text: 'Clicked', receipt: { tool: 'smart_click', status: 'unverified', executed: true, evidence: { bounds: { x: 300, y: 200, width: 200, height: 100 } } } } as never;
-    const run = tc.aroundTool('smart_click', { target: 'Send' }, async () => result);
-    await vi.advanceTimersByTimeAsync(500);
-    await run;
-    expect(w.getBounds()).toEqual(on(400, 250));
-  });
-
   it('hides him from his own captures only: protection on around the capture, off after', async () => {
     const tc = mac(); const w = fakeWin(HOME);
     tc.begin(w);
@@ -426,5 +448,27 @@ describe('macOS', () => {
     await tc.withCaptureProtection(cap);
     expect(w.protection).toEqual([]);
     expect(cap).toHaveBeenCalled();
+  });
+});
+
+describe('every way a task ends puts the pointer back', () => {
+  const HOME: Rect = { x: 1760, y: 920, width: 140, height: 110 };
+  it('end() asks for the restore whether or not he ever rode (done, failed, Stop, takeover and errors all end through it)', async () => {
+    const a = make(); a.begin(fakeWin(HOME));
+    await a.end();
+    const b = make(); b.begin(fakeWin(HOME)); b.noteInput();
+    mouse.x = 50; mouse.y = 60;
+    await vi.advanceTimersByTimeAsync(600);
+    const e = b.end();
+    await vi.advanceTimersByTimeAsync(600);
+    await e;
+    expect(style.calls).toEqual(['end', 'begin', 'end']);
+    await b.end(); // idempotent: asked again, harmless
+    expect(style.calls.filter((c) => c === 'begin')).toHaveLength(1);
+  });
+  it('a task that is ended before begin() (a failed begin) still restores', async () => {
+    const tc = make();
+    await tc.end();
+    expect(style.calls).toEqual(['end']);
   });
 });
