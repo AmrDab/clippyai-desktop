@@ -248,6 +248,10 @@ export const TOOL_META: Record<string, ToolMeta> = {
   // PowerShell paths until the next bridge migration pass.
   smart_click:          { tier: 5, cost: 'expensive', description: 'Click an element by label using accessibility fuzzy match (UIA on Windows, AX on macOS, OCR fallback)', platforms: ['win32', 'darwin'], actionClass: 'desktop_input' },
   smart_type:           { tier: 5, cost: 'expensive', description: 'Type into a labeled element via accessibility + keyboard (last-resort UI)', platforms: ['win32', 'darwin'], actionClass: 'desktop_input' },
+  // clawdcursor's own accessibility-name tools (no in-process version): act on a control by its name.
+  invoke_element:       { tier: 5, cost: 'medium',    description: 'Click or act on a control by its accessibility name (name or automationId; action click, set-value with value, get-value, focus, expand, collapse) — the most direct way when read_screen names it', platforms: ['win32', 'darwin'], actionClass: 'desktop_input' },
+  find_element:         { tier: 5, cost: 'medium',    description: 'Search the open windows for controls by name, controlType or automationId; returns matches with their bounds', platforms: ['win32', 'darwin'], actionClass: 'read_only' },
+  wait_for_element:     { tier: 5, cost: 'medium',    description: 'Wait until a control with this name / controlType appears (timeoutMs up to 30000) — after an action opens a dialog', platforms: ['win32', 'darwin'], actionClass: 'read_only' },
   focus_window:         { tier: 5, cost: 'medium',    description: 'Bring a window to the foreground (UIA / Win32 on Windows, AppleScript activate on macOS)', platforms: ['win32', 'darwin'], verifyAfter: 'always', actionClass: 'desktop_input' },
   type_text:            { tier: 5, cost: 'medium',    description: 'Synthesize keystrokes to type literal text into the focused window', platforms: ['win32', 'darwin'], actionClass: 'desktop_input' },
   key_press:            { tier: 5, cost: 'medium',    description: 'Synthesize a keyboard shortcut (e.g. Ctrl+S / Cmd+S)', platforms: ['win32', 'darwin'], actionClass: 'desktop_input' },

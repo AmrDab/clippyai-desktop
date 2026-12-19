@@ -75,7 +75,7 @@ export interface RiskVerdict {
 /** Tools the governor looks at. Anything else returns null immediately. */
 export const GOVERNED_TOOLS: ReadonlySet<string> = new Set([
   'smart_click', 'mouse_click', 'mouse_double_click', 'mouse_right_click', 'key_press', 'smart_type', 'type_text',
-  'cdp_click', 'cdp_type', 'browser_click', 'browser_type', 'shortcuts_execute',
+  'cdp_click', 'cdp_type', 'browser_click', 'browser_type', 'shortcuts_execute', 'invoke_element',
 ]);
 
 const CLICK_TOOLS = new Set(['smart_click', 'mouse_click', 'mouse_double_click', 'mouse_right_click', 'cdp_click', 'browser_click']);
@@ -270,9 +270,24 @@ export function classifyKeys(keys: string, context?: string, url?: string): Risk
   return null;
 }
 
+/**
+ * invoke_element (clawdcursor, by accessibility name) is judged as the tool it
+ * acts like: action click (default) = smart_click on `name`; set-value =
+ * smart_type of `value` into `name`. get-value / focus / expand / collapse are
+ * not risky (null). Any other tool is returned as is.
+ */
+export function governedView(tool: string, args: Record<string, unknown>): { tool: string; args: Record<string, unknown> } | null {
+  if (tool !== 'invoke_element') return { tool, args };
+  const action = String(args.action ?? 'click');
+  const target = String(args.name ?? args.automationId ?? '');
+  if (action === 'click') return { tool: 'smart_click', args: { target } };
+  if (action === 'set-value') return { tool: 'smart_type', args: { target, text: String(args.value ?? '') } };
+  return null;
+}
+
 /** Label the tool is about to act on, from its args. */
 export function labelFromArgs(tool: string, args: Record<string, unknown>): string {
-  if (tool === 'smart_click' || tool === 'smart_type') return String(args.target ?? '');
+  if (tool === 'smart_click' || tool === 'smart_type') return String(args.target ?? args.name ?? '');
   if (tool === 'cdp_click' || tool === 'browser_click') return String(args.text ?? args.selector ?? '');
   if (tool === 'cdp_type' || tool === 'browser_type') return String(args.label ?? args.selector ?? '');
   return '';
@@ -284,6 +299,10 @@ export function labelFromArgs(tool: string, args: Record<string, unknown>): stri
  * tools and Enter-type keys only; typing on a checkout page is fine).
  */
 export function classifyRisk(input: RiskInput): RiskVerdict | null {
+  if (input.tool === 'invoke_element') {
+    const v = governedView(input.tool, input.args);
+    return v ? classifyRisk({ ...input, tool: v.tool, args: v.args }) : null;
+  }
   const { tool, args } = input;
   if (!GOVERNED_TOOLS.has(tool)) return null;
 

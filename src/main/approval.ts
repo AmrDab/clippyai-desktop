@@ -301,6 +301,11 @@ const LABELS: Record<string, Label> = {
   // Desktop input
   smart_click: R('target', (a) => `Click ${q(a.target)}`),
   smart_type: (a) => `Type ${textPhrase(a.text, a.target)}${into(a.target)}`,
+  invoke_element: (a) => (a.action === 'set-value'
+    ? `Type ${textPhrase(a.value, a.name)}${into(a.name)}`
+    : has(a.action) && a.action !== 'click'
+      ? `${cap(s(a.action, 20))} ${q(a.name ?? a.automationId)}`
+      : `Click ${q(a.name ?? a.automationId)}`),
   type_text: (a) => `Type ${textPhrase(a.text)}`,
   replace_focused_text: (a) => `Replace the focused field's text with ${textPhrase(a.value ?? a.text)}`,
   replace_selection: (a) => `Replace the text you selected with ${textPhrase(a.text)}`,
