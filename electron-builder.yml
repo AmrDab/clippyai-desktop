@@ -79,6 +79,11 @@ win:
       to: scripts
       filter:
         - "*.ps1"
+    # The Clippy-styled mouse pointer shown while a task runs (src/main/task-pointer.ts).
+    - from: assets/cursors
+      to: cursors
+      filter:
+        - "*.cur"
     # v0.17.0 — whisper.cpp + quantized base.en model for offline STT.
     # Total ~60 MB (~57 MB model, ~2.3 MB binaries). Used by src/main/stt.ts
     # which spawns whisper-cli.exe with the bundled model and a WAV file

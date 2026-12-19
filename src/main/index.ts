@@ -128,6 +128,7 @@ import { refreshTrayTooltip } from './tray';
 import { getLicenseKey } from './license';
 import { startBackgroundDownload as startParakeetDownload } from './parakeet-model';
 import { prewarmClawd } from './clawd-fallback';
+import { taskPointer } from './task-pointer';
 
 bootLog('IMPORTS_LOADED');
 
@@ -394,6 +395,8 @@ app.whenReady().then(async () => {
   } catch (err) {
     log.warn('Tools init failed — desktop automation may be limited', serializeErr(err));
   }
+  // A run that was killed with the pointer Clippy-styled left a marker: put the user's own pointer back.
+  void taskPointer.restoreStale();
 
   // v0.21 containment — two boot-time host probes moved to first use:
   //  - clawdcursor (Tier 5 fallback) used to be spawned here at every boot
@@ -765,6 +768,7 @@ app.on('will-quit', () => {
   import('./clawd-fallback')
     .then((m) => m.stopClawd())
     .catch((err) => log.warn('clawdcursor stop failed', serializeErr(err)));
+  taskPointer.restoreNow();
   cleanupTools();
   log.info('ClippyAI shutting down');
 });
