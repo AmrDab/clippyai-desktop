@@ -66,7 +66,7 @@ function foreground(processName: string) {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  clock += 10_000; // past the 300 ms lookup cache of the previous test
+  clock += 10_000;
   vi.setSystemTime(clock);
   m.order.length = 0;
   m.skipBody = false;
@@ -137,12 +137,9 @@ describe('system prompt guard', () => {
     expect(r.text).not.toContain('SYSTEM_PROMPT');
   });
 
-  it('one lookup serves a burst of strokes (300 ms cache)', async () => {
-    for (let i = 0; i < 5; i++) await executeTool('smart_click', { target: 'Save' }, { viaModel: true });
-    expect(m.psScript).toHaveBeenCalledTimes(1);
-    vi.setSystemTime(clock + 400);
-    await executeTool('smart_click', { target: 'Save' }, { viaModel: true });
-    expect(m.psScript).toHaveBeenCalledTimes(2);
+  it('every input call looks up the foreground again (no cache)', async () => {
+    for (let i = 0; i < 3; i++) await executeTool('smart_click', { target: 'Save' }, { viaModel: true });
+    expect(m.psScript).toHaveBeenCalledTimes(3);
   });
 });
 

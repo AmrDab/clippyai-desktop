@@ -45,19 +45,3 @@ export function systemPromptRefusal(proc: string): string {
   return `(error:SYSTEM_PROMPT) That is a system permission or security prompt (${proc}): only the user answers it. ` +
     'Tell them what it asks and wait; do not click, type or press keys in it.';
 }
-
-/** A foreground lookup shared by calls within `ttlMs` (a mouse_drag is many strokes). */
-export function createForegroundCache(lookup: () => Promise<string | null>, ttlMs: number, now: () => number = () => Date.now()) {
-  let at = -Infinity;
-  let value: string | null = null;
-  let inflight: Promise<string | null> | null = null;
-  return async function foreground(): Promise<string | null> {
-    if (now() - at < ttlMs) return value;
-    if (!inflight) {
-      inflight = lookup()
-        .then((v) => { value = v; at = now(); return v; })
-        .finally(() => { inflight = null; });
-    }
-    return inflight;
-  };
-}

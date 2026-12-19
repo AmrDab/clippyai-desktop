@@ -110,7 +110,7 @@ import { pickForegroundMacWindow, ocrTextInBounds, macTargetPidFor, appNameMatch
 import { formatWinScreen, formatMacScreen, type ScreenLines } from './screen-lines';
 import { reportUiaClick, outcomeLine } from './click-report';
 import { parseForegroundSnapshot, pickUserWindow, activeWindowJson } from './foreground-pick';
-import { protectedProcess, protectedProcessInArgs, systemPromptRefusal, createForegroundCache } from './system-prompt-guard';
+import { protectedProcess, protectedProcessInArgs, systemPromptRefusal } from './system-prompt-guard';
 import { toSendKeys } from './sendkeys';
 import { copySelection, pasteOverSelection, isTerminalProcess, type SelectionDeps } from './selection';
 import { moveAcrossDevices } from './file-move';
@@ -5706,15 +5706,13 @@ async function lookupForegroundProcess(): Promise<string | null> {
   };
   return Promise.race([work(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('foreground lookup timed out')), 2500).unref?.())]);
 }
-/** Mouse strokes arrive in bursts: one lookup serves calls within 300 ms. */
-const foregroundProcess = createForegroundCache(lookupForegroundProcess, 300);
 
 /** (error:SYSTEM_PROMPT) text when the call would act in an OS permission / security prompt, else null. */
 async function systemPromptGuard(tool: string, params: Record<string, unknown>): Promise<string | null> {
   let proc = protectedProcessInArgs(params);
   if (!proc) {
     try {
-      proc = protectedProcess(await foregroundProcess());
+      proc = protectedProcess(await lookupForegroundProcess()); // no cache: a prompt can appear between any two calls
     } catch (err) {
       log.info('SystemPrompt.lookup_failed', { tool, err: err instanceof Error ? err.message : String(err) });
       return null;
