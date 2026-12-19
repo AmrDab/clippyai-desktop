@@ -60,7 +60,7 @@ let intentionalStop = false;
 const MAX_RESPAWNS_60S = 3;
 // The first start in a session can take ~24 s (a cold disk, antivirus): the
 // handshake may finish in the background, so a tool call never waits that long.
-const READY_TIMEOUT_MS = 45_000;
+export const READY_TIMEOUT_MS = 45_000;
 /** A tool call waits this long for a start in progress, then goes on without the fallback. */
 const CALL_WAIT_MS = 8_000;
 
@@ -246,6 +246,11 @@ export async function ensureClawd(maxWaitMs = CALL_WAIT_MS): Promise<boolean> {
   return client !== null;
 }
 
+/** True while the clawdcursor child is connected and its tools are usable. */
+export function isClawdReady(): boolean {
+  return client !== null;
+}
+
 /** A task is starting (every plan has hands): start the fallback now, so a click that needs it doesn't wait for a cold start. */
 export function prewarmClawd(): void {
   if (!client && !disabled && !starting) void ensureClawd(0);
@@ -311,6 +316,17 @@ async function startClawd(): Promise<void> {
   };
 }
 
+/**
+ * Start clawdcursor again after a dropped connection: close whatever is left of
+ * the old child, then start a fresh one (waits for the handshake). The respawn
+ * limit of the exit handler still applies to the deaths themselves; false when
+ * clawdcursor is off or did not come up.
+ */
+export async function restartClawd(): Promise<boolean> {
+  if (client) await stopClawd();
+  return ensureClawd(READY_TIMEOUT_MS);
+}
+
 export async function stopClawd(): Promise<void> {
   intentionalStop = true;
   const c = client;
@@ -327,11 +343,40 @@ export function toToolResult(result: McpToolResult): ToolResult {
   const text = textPart?.text ?? JSON.stringify(result);
   // Tool-level failures come back as a normal result with isError — tag them
   // so callers see it.
-  if (result.isError) return { text: `(error:CLAWD_FAILED) ${text.slice(0, 300)}` };
+  if (result.isError) return { text: `(error:CLAWD_FAILED) ${text.slice(0, 1500)}` };
   return {
     text,
     ...(imagePart ? { image: { data: imagePart.data!, mimeType: imagePart.mimeType ?? 'image/png' } } : {}),
   };
+}
+
+/**
+ * One call, with what the caller needs to know about a failure:
+ *   transportFailed  the child died or the connection dropped (not a tool-level
+ *                    error, not a timeout): restarting it may help
+ *   sent             the request reached the connection; false = it certainly did not run
+ */
+export interface ClawdCall { result: ToolResult; transportFailed: boolean; sent: boolean }
+
+// MCP SDK error codes: ConnectionClosed -32000, RequestTimeout -32001.
+const MCP_CONNECTION_CLOSED = -32000;
+
+export async function callClawdToolChecked(
+  name: string,
+  params: Record<string, unknown>,
+  timeoutMs = 30_000,
+): Promise<ClawdCall> {
+  const c = client;
+  if (!c) return { result: { text: `(error:CLAWD_FAILED) clawdcursor not ready` }, transportFailed: true, sent: false };
+  try {
+    const result = toToolResult(await c.callTool({ name, arguments: params || {} }, undefined, { timeout: timeoutMs }) as McpToolResult);
+    return { result, transportFailed: false, sent: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const code = (err as { code?: unknown } | null)?.code;
+    const dropped = code === MCP_CONNECTION_CLOSED || client !== c || /\b(EPIPE|ECONNRESET)\b|connection closed|not connected/i.test(msg);
+    return { result: { text: `(error:CLAWD_FAILED) ${msg}` }, transportFailed: dropped, sent: true };
+  }
 }
 
 export async function callClawdTool(
@@ -339,11 +384,5 @@ export async function callClawdTool(
   params: Record<string, unknown>,
   timeoutMs = 30_000,
 ): Promise<ToolResult> {
-  const c = client;
-  if (!c) return { text: `(error:CLAWD_FAILED) clawdcursor not ready` };
-  try {
-    return toToolResult(await c.callTool({ name, arguments: params || {} }, undefined, { timeout: timeoutMs }) as McpToolResult);
-  } catch (err) {
-    return { text: `(error:CLAWD_FAILED) ${err instanceof Error ? err.message : String(err)}` };
-  }
+  return (await callClawdToolChecked(name, params, timeoutMs)).result;
 }

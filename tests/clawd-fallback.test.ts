@@ -238,6 +238,32 @@ describe('lifecycle over stdio', () => {
     expect((await m.callClawdTool('read_screen', {})).text).toBe('(error:CLAWD_FAILED) MCP error -32001: Request timed out');
   });
 
+  it('callClawdToolChecked tells a dropped connection from a tool error or a timeout', async () => {
+    withBundle();
+    const m = await load();
+    expect(await m.callClawdToolChecked('read_screen', {})).toMatchObject({ transportFailed: true, sent: false }); // not started: nothing was sent
+    await m.ensureClawd();
+    state.respond = () => ({ content: [{ type: 'text', text: 'Window not found' }], isError: true });
+    expect(await m.callClawdToolChecked('focus_window', {})).toMatchObject({ transportFailed: false, sent: true });
+    state.respond = () => Object.assign(new Error('MCP error -32001: Request timed out'), { code: -32001 });
+    expect(await m.callClawdToolChecked('read_screen', {})).toMatchObject({ transportFailed: false, sent: true });
+    state.respond = () => Object.assign(new Error('MCP error -32000: Connection closed'), { code: -32000 });
+    const dropped = await m.callClawdToolChecked('read_screen', {});
+    expect(dropped).toMatchObject({ transportFailed: true, sent: true });
+    expect(dropped.result.text).toMatch(/^\(error:CLAWD_FAILED\) /);
+  });
+
+  it('restartClawd closes what is left and starts a fresh child', async () => {
+    withBundle();
+    const m = await load();
+    await m.ensureClawd();
+    expect(m.isClawdReady()).toBe(true);
+    expect(await m.restartClawd()).toBe(true);
+    expect(state.transports).toHaveLength(2);
+    expect(m.isClawdReady()).toBe(true);
+    expect(await m.callClawdTool('read_screen', {})).toEqual({ text: 'ok' });
+  });
+
   it('a failed start is tried once more (a slow first start after install), then the fallback is off', async () => {
     withBundle();
     state.failConnect = true;
