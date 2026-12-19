@@ -65,7 +65,7 @@ beforeEach(() => {
   m.callClawdTool.mockReset().mockResolvedValue({ text: 'tier5' });
   m.ensureClawd.mockReset().mockResolvedValue(true);
   // in-process PowerShell is never spawned: any attempt fails
-  m.execFile.mockReset().mockImplementation((_f: string, _a: string[], _o: unknown, cb: (e: Error) => void) => { m.order.push('in-process'); cb(new Error('no powershell in tests')); });
+  m.execFile.mockReset().mockImplementation((_f: string, a: string[], _o: unknown, cb: (e: Error) => void) => { if (!a.join(' ').includes('get-foreground-window')) m.order.push('in-process'); cb(new Error('no powershell in tests')); });
 });
 
 const model = { viaModel: true };

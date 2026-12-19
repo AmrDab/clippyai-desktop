@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const info = vi.hoisted(() => vi.fn());
 vi.mock('../src/main/logger', () => ({
@@ -36,5 +36,24 @@ describe('hands mode from the server (/v1/turn `hands`)', () => {
     setHandsMode('legacy');
     setHandsMode('legacy');
     expect(info.mock.calls.filter((c) => c[0] === 'Hands.mode')).toEqual([['Hands.mode', { mode: 'legacy' }]]);
+  });
+});
+
+describe('default by platform', () => {
+  const real = process.platform;
+  afterEach(() => { Object.defineProperty(process, 'platform', { value: real }); resetHandsMode(); });
+
+  it('macOS starts on legacy (clawdcursor typing needs an Automation permission ClippyAI lacks)', () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    resetHandsMode();
+    expect(getHandsMode()).toBe('legacy');
+    expect(setHandsMode('clawdcursor')).toBe(true); // the server value still wins
+    expect(getHandsMode()).toBe('clawdcursor');
+  });
+
+  it('Windows starts on clawdcursor', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    resetHandsMode();
+    expect(getHandsMode()).toBe('clawdcursor');
   });
 });

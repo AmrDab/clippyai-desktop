@@ -110,6 +110,7 @@ import { pickForegroundMacWindow, ocrTextInBounds, macTargetPidFor, appNameMatch
 import { formatWinScreen, formatMacScreen, type ScreenLines } from './screen-lines';
 import { reportUiaClick, outcomeLine } from './click-report';
 import { parseForegroundSnapshot, pickUserWindow, activeWindowJson } from './foreground-pick';
+import { protectedProcess, protectedProcessInArgs, systemPromptRefusal, createForegroundCache } from './system-prompt-guard';
 import { toSendKeys } from './sendkeys';
 import { copySelection, pasteOverSelection, isTerminalProcess, type SelectionDeps } from './selection';
 import { moveAcrossDevices } from './file-move';
@@ -5689,6 +5690,42 @@ const CAPTURING_HANDS = new Set([...CAPTURING_FALLBACKS, 'ocr_read_screen']);
 export { HANDS_TOOLS };
 
 /**
+ * The foreground process, for the system-prompt guard. Throws on any failure (the
+ * caller lets the call through). Windows: the persistent host's get-foreground-window
+ * (tens of ms, unmeasured); macOS: the bridge's active window.
+ */
+async function lookupForegroundProcess(): Promise<string | null> {
+  const work = async (): Promise<string | null> => {
+    if (process.platform === 'win32') {
+      const { stdout } = await psScript('get-foreground-window.ps1', { ExcludeProcessId: process.pid }, { timeoutMs: 2000, idempotent: true });
+      const snap = parseForegroundSnapshot(stdout.trim());
+      return snap?.candidates.find((w) => w.handle === snap.foreground)?.processName ?? null;
+    }
+    if (process.platform === 'darwin' && macBridge.isBridgeAvailable()) return (await macForegroundWindow()).app || null;
+    return null;
+  };
+  return Promise.race([work(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('foreground lookup timed out')), 2500).unref?.())]);
+}
+/** Mouse strokes arrive in bursts: one lookup serves calls within 300 ms. */
+const foregroundProcess = createForegroundCache(lookupForegroundProcess, 300);
+
+/** (error:SYSTEM_PROMPT) text when the call would act in an OS permission / security prompt, else null. */
+async function systemPromptGuard(tool: string, params: Record<string, unknown>): Promise<string | null> {
+  let proc = protectedProcessInArgs(params);
+  if (!proc) {
+    try {
+      proc = protectedProcess(await foregroundProcess());
+    } catch (err) {
+      log.info('SystemPrompt.lookup_failed', { tool, err: err instanceof Error ? err.message : String(err) });
+      return null;
+    }
+  }
+  if (!proc) return null;
+  log.warn('SystemPrompt.refused', { tool, process: proc });
+  return systemPromptRefusal(proc);
+}
+
+/**
  * `viaModel`: the call is the model's own tool call (brain.ts). With hands mode
  * 'clawdcursor' (hands-mode.ts) such a call to an on-screen tool runs in
  * clawdcursor instead of in-process, with no fallback to the in-process code.
@@ -5745,6 +5782,11 @@ export async function executeTool(tool: string, params: Record<string, unknown> 
   // answers a question never reaches this branch, so it's never interruptible.
   const viaHands = !!opts.viaModel && HANDS_TOOLS.has(tool) && getHandsMode() === 'clawdcursor';
   const isInputTool = INPUT_GENERATING_TOOLS.has(tool);
+  // Hard refusal on both paths: an OS permission / security prompt is the user's alone.
+  if (isInputTool) {
+    const refused = await systemPromptGuard(tool, params);
+    if (refused) return { text: refused };
+  }
   if (isInputTool) {
     try {
       // Held open while the tool runs (up to 30 s): smart_type through clawdcursor
