@@ -685,6 +685,14 @@ function launchMainApp(): void {
   // and once-per-day for daily events. See src/main/scheduler.ts.
   startScheduler(mainWindow, brain);
 
+  // clawdcursor is every plan's hands: start it a few seconds after launch (off the boot path),
+  // so the first click of the day does not wait for a cold start.
+  setTimeout(() => {
+    import('./clawd-fallback')
+      .then((m) => m.prewarmClawd())
+      .catch((err) => log.warn('clawdcursor prewarm failed', serializeErr(err)));
+  }, 5000).unref?.();
+
   // v0.22 — once after a minor update: what's new (whats-new.ts).
   checkWhatsNew(isProfileSetUp());
 

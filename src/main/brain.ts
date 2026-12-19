@@ -19,6 +19,8 @@
 
 import { BrowserWindow, net, app, powerMonitor } from 'electron';
 import { watchReachability, REACH_PROBE_TIMEOUT_MS } from './turn-reachability';
+import { setHandsMode } from './hands-mode';
+import { setHandsNotifier } from './hands';
 import { executeTool, abortAllInFlightTools, verifyIMessageSent, assessRisk, readForegroundText, resolveKillTargets } from './tools';
 import { resetTaskTaint } from './security/task-taint';
 import { TOOL_META, isToolSupportedOnPlatform, shouldVerifyAfter } from './tool-meta';
@@ -432,6 +434,8 @@ export function pruneStaleInlineData(
 }
 
 type TurnSuccess = {
+  /** Who does on-screen work: 'clawdcursor' (default) or 'legacy' (hands-mode.ts). Absent on older servers. */
+  hands?: string;
   parts: Part[];
   done: boolean;
   finish_reason: string;
@@ -917,6 +921,11 @@ export class Brain {
 
   constructor(win: BrowserWindow) {
     this.win = win;
+    // Lines from the hands (a cold start, a restart) go to the bubble like any other speech, and are spoken when voice is on.
+    setHandsNotifier((text) => {
+      log.info('Clippy.say', { text, animation: 'Searching', trigger: 'hands' });
+      this.emit('clippy-speak', { text, animate: 'Searching' });
+    });
     // Input awareness. Constructing spawns nothing: the helper starts on the
     // first enable(), which only happens while awake AND the user has opted
     // in, or on enableWake() for the "hey clippy" phrase (setting on, awake or
@@ -1728,6 +1737,7 @@ export class Brain {
         const okResp = resp as TurnSuccess;
         // v0.14.1 — cache the model id so Settings → About can display it.
         if (okResp.model) lastSeenModel = okResp.model;
+        if (okResp.hands !== undefined) setHandsMode(okResp.hands);
         log.info('Turn.ok', {
           step: step + 1,
           elapsed_ms: turnMs,
@@ -2084,7 +2094,7 @@ export class Brain {
           }
 
           try {
-            const result = await executeTool(call.name, call.args);
+            const result = await executeTool(call.name, call.args, { viaModel: true });
             const toolElapsed = Date.now() - toolStart;
             const resultText = result.text || JSON.stringify(result).substring(0, 500);
 
@@ -2140,8 +2150,9 @@ export class Brain {
             const toolErrored = !verdict.ok;
             if (shouldVerifyAfter(call.name, toolErrored)) {
               try {
-                const screen = await executeTool('read_screen', {});
-                if (screen.text) screenAfter = truncateResult(screen.text, ACTION_RESULT_BUDGET);
+                // The model's own read: with hands on it is clawdcursor's (same element names as its other reads).
+                const screen = await executeTool('read_screen', {}, { viaModel: true });
+                if (screen.text && !screen.text.startsWith('(error:HANDS_')) screenAfter = truncateResult(screen.text, ACTION_RESULT_BUDGET);
               } catch {
                 /* best effort */
               }

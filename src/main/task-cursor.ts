@@ -107,7 +107,21 @@ function xyOf(params: Record<string, unknown>, xk = 'x', yk = 'y'): Pt | null {
 }
 
 const POINT_BEFORE = new Set(['mouse_click', 'mouse_double_click', 'mouse_triple_click', 'mouse_right_click', 'mouse_hover']);
-const POINT_AFTER = new Set(['smart_click', 'smart_type']);
+const POINT_AFTER = new Set(['smart_click', 'smart_type', 'invoke_element']);
+/** Through clawdcursor these name their point in the result text (see pointFromText). */
+const POINT_IN_TEXT = new Set(['smart_click', 'invoke_element']);
+
+/**
+ * The click point in a clawdcursor result: "Clicked "Send" via OCR (matched "Send" at 812,640)",
+ * "... via a11y bounds (coordinate fallback at 400,300)". A press by accessibility
+ * name ("Invoked [Button] "Send" via a11y.") names no point: null, he stays put.
+ */
+function pointFromText(text: string): Pt | null {
+  if (!text || text.startsWith('(')) return null;
+  let last: RegExpExecArray | null = null;
+  for (const m of text.matchAll(/\bat (-?\d+),(-?\d+)\b/g)) last = m;
+  return last ? { x: Number(last[1]), y: Number(last[2]) } : null;
+}
 
 /**
  * Physical-pixel point(s) known from the arguments before the action runs.
@@ -124,7 +138,8 @@ export function pointsBefore(tool: string, params: Record<string, unknown>): { s
  * centre (physical pixels) or the OCR click point, both from the receipt.
  */
 export function pointAfter(tool: string, result: ToolResult | undefined): Pt | null {
-  if (!POINT_AFTER.has(tool) || !result?.receipt) return null;
+  if (!POINT_AFTER.has(tool) || !result) return null;
+  if (!result.receipt) return POINT_IN_TEXT.has(tool) ? pointFromText(result.text) : null;
   const rc = result.receipt;
   if (rc.executed !== true || rc.status === 'error') return null;
   const ev = rc.evidence as { bounds?: Partial<Rect>; coords?: Partial<Pt> };
@@ -134,7 +149,7 @@ export function pointAfter(tool: string, result: ToolResult | undefined): Pt | n
   }
   const c = ev.coords;
   if (c && num(c.x) !== null && num(c.y) !== null) return { x: Math.round(c.x!), y: Math.round(c.y!) };
-  return null;
+  return POINT_IN_TEXT.has(tool) ? pointFromText(result.text) : null;
 }
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────

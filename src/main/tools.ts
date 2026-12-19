@@ -61,6 +61,8 @@ import { openUrl } from './skills/openurl';
 import { spotifyPlayUri } from './skills/spotify';
 import { githubCreateIssue, githubListIssues, githubGetPr } from './skills/github';
 import { callClawdTool, ensureClawd, clawdState, tier5Args, TIER5_FALLBACK_MAP } from './clawd-fallback';
+import { handsCall, HANDS_TOOLS } from './hands';
+import { getHandsMode } from './hands-mode';
 import { outlookWebSendEmail } from './skills/outlook-web-send';
 import { gmailWebSendEmail } from './skills/gmail-web-send';
 // v0.19.0 PR-6 — API-route gating. hasApiKey() is the sync presence
@@ -86,7 +88,7 @@ import { taskCursor } from './task-cursor';
 import { isMcpChromeReady, callMcpChromeTool, getMcpChromeStatus, MCP_CHROME_TOOLS } from './mcp-chrome';
 import type { ToolResult } from './types/tool-result';
 import type { KillTarget } from './approval-policy';
-import { GOVERNED_TOOLS, classifyRisk, isShellSurface, looksLikeCommandLine, submitsLine, type RiskVerdict } from './governor';
+import { GOVERNED_TOOLS, classifyRisk, governedView, isShellSurface, looksLikeCommandLine, submitsLine, type RiskVerdict } from './governor';
 import { makeReceipt, statusFromOutcome, verifyWrittenFile } from './receipt';
 import { typedTextLanded } from './tool-verdict';
 import { runApplescript, asValue, getAppPidByName, runCli, KEY_CODES, modifiersClause } from './mac-bridge';
@@ -5485,6 +5487,10 @@ const TOOL_MAP: Record<string, (params: Record<string, unknown>) => Promise<Tool
   get_current_time_tz: getCurrentTimeTz,
   weather_current: weatherCurrent,
   shortcuts_execute: shortcutsExecute,
+  // clawdcursor's name-first tools: no in-process version, they always run there.
+  invoke_element: (p) => handsCall('invoke_element', p),
+  find_element: (p) => handsCall('find_element', p),
+  wait_for_element: (p) => handsCall('wait_for_element', p),
   // v0.13.0 — email-send L2 web recipes
   outlook_web_send_email: outlookWebSendEmailTool,
   gmail_web_send_email: gmailWebSendEmailTool,
@@ -5675,8 +5681,18 @@ const INPUT_GENERATING_TOOLS = new Set([
 
 /** clawdcursor fallbacks that may capture the screen (OCR / screenshot). */
 const CAPTURING_FALLBACKS = new Set(['smart_click', 'smart_type', 'smart_read', 'read_screen']);
+/** Same for a hands call (clawdcursor runs the tool itself). */
+const CAPTURING_HANDS = new Set([...CAPTURING_FALLBACKS, 'ocr_read_screen']);
 
-export async function executeTool(tool: string, params: Record<string, unknown> = {}): Promise<ToolResult> {
+export { HANDS_TOOLS };
+
+/**
+ * `viaModel`: the call is the model's own tool call (brain.ts). With hands mode
+ * 'clawdcursor' (hands-mode.ts) such a call to an on-screen tool runs in
+ * clawdcursor instead of in-process, with no fallback to the in-process code.
+ * Clippy's own reads (screen context, verification, undo) leave it off and stay in-process.
+ */
+export async function executeTool(tool: string, params: Record<string, unknown> = {}, opts: { viaModel?: boolean } = {}): Promise<ToolResult> {
   // v0.14.0 — skill__<slug> tools are dispatched via the ClawHub registry.
   // These tools are dynamic — they're added at runtime when install_skill
   // finishes, so they aren't in the static TOOL_MAP. We check this BEFORE
@@ -5725,13 +5741,15 @@ export async function executeTool(tool: string, params: Record<string, unknown> 
   // the mouse/keyboard/an app, the user's own input starts to collide with his,
   // so from now on grabbing the mouse or typing cancels. A turn that only
   // answers a question never reaches this branch, so it's never interruptible.
+  const viaHands = !!opts.viaModel && HANDS_TOOLS.has(tool) && getHandsMode() === 'clawdcursor';
   const isInputTool = INPUT_GENERATING_TOOLS.has(tool);
   if (isInputTool) {
     try {
       // Held open while the tool runs (up to 30 s): smart_type through clawdcursor
       // typed 2.6 s in and its own keys cancelled the task as a takeover (Mac test
       // 2026-12-18). noteClippyInput() after dispatch starts the normal window again.
-      userTakeover.noteClippyInputFor(tool, 30_000);
+      // A hands call may first wait for clawdcursor to start (up to 45 s), then act (30 s).
+      userTakeover.noteClippyInputFor(tool, viaHands ? 75_000 : 30_000);
       userTakeover.arm();
     } catch { /* monitor may not be active outside of a task */ }
   }
@@ -5739,7 +5757,11 @@ export async function executeTool(tool: string, params: Record<string, unknown> 
   const startTime = Date.now();
   let primaryResult: ToolResult;
   try {
-    primaryResult = await taskCursor.aroundTool(tool, params, () => fn(params));
+    primaryResult = await taskCursor.aroundTool(tool, params, () => {
+      if (!viaHands) return fn(params);
+      const call = () => handsCall(tool, params);
+      return CAPTURING_HANDS.has(tool) ? taskCursor.withCaptureProtection(call) : call();
+    });
     const elapsed = Date.now() - startTime;
     log.debug(`Tool ${tool} ok (${elapsed}ms)`, { len: primaryResult.text?.length ?? 0 });
   } catch (err) {
@@ -5767,7 +5789,7 @@ export async function executeTool(tool: string, params: Record<string, unknown> 
   // error, (b) this tool has a clawdcursor counterpart, (c) clawdcursor is
   // ready. Cheap regex check — single-digit microseconds when not eligible.
   const fallbackName = TIER5_FALLBACK_MAP[tool];
-  if (fallbackName && isFallbackEligible(primaryResult.text) && await ensureClawd()) {
+  if (!viaHands && fallbackName && isFallbackEligible(primaryResult.text) && await ensureClawd()) {
     log.info(`Tier 5 fallback: ${tool} → clawdcursor.${fallbackName}`);
     // These fallbacks may screenshot / OCR: keep Clippy out of that capture. Not
     // the others, so a recording never loses him for a whole 30 s click retry.
@@ -5832,6 +5854,12 @@ export async function assessRisk(tool: string, params: Record<string, unknown> =
   // Copying a site login asks every time, in every mode (no card when the tool will only refuse).
   if (tool === 'reach_add_login') return loginRisk(params, taskUserMessage());
   if (!GOVERNED_TOOLS.has(tool)) return null;
+  // invoke_element is judged as the smart_click / smart_type it acts like.
+  const view = governedView(tool, params);
+  return view ? assessGovernedRisk(view.tool, view.args) : null;
+}
+
+async function assessGovernedRisk(tool: string, params: Record<string, unknown>): Promise<RiskVerdict | null> {
   const direct = classifyRisk({ tool, args: params });
   if (direct) return direct;
 
