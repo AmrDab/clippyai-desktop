@@ -274,16 +274,21 @@ export function classifyKeys(keys: string, context?: string, url?: string): Risk
  * invoke_element (clawdcursor, by accessibility name) is judged as the tool it
  * acts like: action click (default) = smart_click on `name`; set-value =
  * smart_type of `value` into `name`. get-value / focus / expand / collapse are
- * not risky (null). Any other tool is returned as is.
+ * not risky (null); any other action is judged as a click. Any other tool is
+ * returned as is.
  */
 export function governedView(tool: string, args: Record<string, unknown>): { tool: string; args: Record<string, unknown> } | null {
   if (tool !== 'invoke_element') return { tool, args };
-  const action = String(args.action ?? 'click');
-  const target = String(args.name ?? args.automationId ?? '');
-  if (action === 'click') return { tool: 'smart_click', args: { target } };
+  // Fail closed: only the known read-only actions go unjudged; set-value is typing; anything else is a click.
+  const action = String(args.action ?? 'click').trim().toLowerCase();
+  if (INVOKE_READ_ONLY.has(action)) return null;
+  // Both names are judged: a risky automationId must not hide behind a harmless name.
+  const target = [args.name, args.automationId].filter(v => v !== undefined && v !== null && v !== '').map(String).join(' ');
   if (action === 'set-value') return { tool: 'smart_type', args: { target, text: String(args.value ?? '') } };
-  return null;
+  return { tool: 'smart_click', args: { target } };
 }
+
+const INVOKE_READ_ONLY = new Set(['get-value', 'focus', 'expand', 'collapse']);
 
 /** Label the tool is about to act on, from its args. */
 export function labelFromArgs(tool: string, args: Record<string, unknown>): string {

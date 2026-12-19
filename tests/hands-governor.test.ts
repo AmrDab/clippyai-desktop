@@ -65,3 +65,17 @@ describe('the other invoke_element actions are not risky', () => {
     expect(risk('invoke_element', { name: 'Delete', action })).toBeNull();
   });
 });
+
+describe('invoke_element fails closed', () => {
+  it.each(['Click ', 'CLICK', 'toggle', 'invoke', 'select', ''])('action "%s" is judged as a click', (action) => {
+    expect(risk('invoke_element', { name: 'Delete', action })?.class).toBe('destructive_file');
+  });
+
+  it('a risky automationId is judged even beside a harmless name', () => {
+    expect(risk('invoke_element', { name: 'OK', automationId: 'Send' })?.class).toBe('destructive_send');
+  });
+
+  it('read-only actions are recognised after trimming and case', () => {
+    expect(governedView('invoke_element', { name: 'Delete', action: ' Get-Value ' })).toBeNull();
+  });
+});
