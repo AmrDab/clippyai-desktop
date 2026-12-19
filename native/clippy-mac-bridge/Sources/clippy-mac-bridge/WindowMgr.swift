@@ -190,6 +190,9 @@ private func shapeWindowEntry(_ info: [String: Any], titlesGated: Bool) -> [Stri
 /// minimized + offscreen windows.
 func runListWindows() {
     let onScreenOnly = argBool(name: "--on-screen-only", default: true)
+    // Every layer: the system-prompt guard looks for OS permission prompts
+    // (UserNotificationCenter sits at layer 8, never the frontmost app).
+    let allLayers = argBool(name: "--all-layers", default: false)
     let titlesGated = !screenRecordingGranted()
 
     let opts: CGWindowListOption = onScreenOnly
@@ -206,7 +209,7 @@ func runListWindows() {
         // wallpaper = -2147483624, etc. Filtering here is cheaper
         // than asking callers to do it.
         let layer = info[kCGWindowLayer as String] as? Int ?? -1
-        if layer != 0 { continue }
+        if layer != 0 && !allLayers { continue }
         if let entry = shapeWindowEntry(info, titlesGated: titlesGated) {
             windows.append(entry)
         }

@@ -477,9 +477,10 @@ export function a11yPress(opts: { pid: number; path: number[] }): Promise<{ ok: 
 
 // ─── Window management ────────────────────────────────────────────────
 
-export function listWindows(opts: { onScreenOnly?: boolean } = {}): Promise<WindowsResult> {
+export function listWindows(opts: { onScreenOnly?: boolean; allLayers?: boolean } = {}): Promise<WindowsResult> {
   const args = ['windows'];
   if (opts.onScreenOnly != null) args.push('--on-screen-only', String(opts.onScreenOnly));
+  if (opts.allLayers) args.push('--all-layers', 'true');
   return invoke<WindowsResult>(args, { timeoutMs: 4000 });
 }
 

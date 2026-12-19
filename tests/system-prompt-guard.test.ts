@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   handsCall: vi.fn(),
   psScript: vi.fn(),
   activeWindow: vi.fn(),
+  listWindows: vi.fn(),
   skipBody: false,
 }));
 
@@ -49,7 +50,7 @@ vi.mock('../src/main/win-host', async (orig) => {
 });
 vi.mock('../src/main/mac-bridge-native', async (orig) => {
   const real = await orig<typeof import('../src/main/mac-bridge-native')>();
-  return { ...real, isBridgeAvailable: () => true, activeWindow: (...a: unknown[]) => m.activeWindow(...a) };
+  return { ...real, isBridgeAvailable: () => true, activeWindow: (...a: unknown[]) => m.activeWindow(...a), listWindows: (...a: unknown[]) => m.listWindows(...a) };
 });
 
 import { executeTool } from '../src/main/tools';
@@ -75,6 +76,7 @@ beforeEach(() => {
   m.handsCall.mockReset().mockResolvedValue({ text: 'clicked' });
   m.psScript.mockReset().mockResolvedValue(foreground('notepad'));
   m.activeWindow.mockReset();
+  m.listWindows.mockReset().mockResolvedValue({ windows: [] });
 });
 afterEach(() => { vi.useRealTimers(); setPlatform(originalPlatform); });
 
@@ -95,6 +97,35 @@ describe('system prompt guard', () => {
     expect(r.text).toContain('(error:SYSTEM_PROMPT)');
     expect(r.text).toContain('UserNotificationCenter');
     expect(m.order).toEqual([]);
+  });
+
+  it('macOS: a consent prompt on screen is refused even when it is not the frontmost app (UNC at layer 8)', async () => {
+    setPlatform('darwin');
+    setHandsMode('legacy');
+    const win = (app: string, layer: number, w = 260, h = 250) => ({ pid: 1, app, title: '', windowID: 1, bounds: { x: 0, y: 0, width: w, height: h }, layer, alpha: 1, minimized: false });
+    m.listWindows.mockResolvedValue({ windows: [win('Dock', 20, 2240, 1260), win('UserNotificationCenter', 8), win('TextEdit', 0, 800, 600)] });
+    m.activeWindow.mockResolvedValue(win('TextEdit', 0));
+    const r = await executeTool('mouse_click', { x: 10, y: 10 }, { viaModel: true });
+    expect(r.text).toContain('(error:SYSTEM_PROMPT)');
+    expect(r.text).toContain('UserNotificationCenter');
+    expect(m.listWindows).toHaveBeenCalledWith({ onScreenOnly: true, allLayers: true });
+  });
+
+  it('macOS: a zero-size or transparent protected window does not block', async () => {
+    setPlatform('darwin');
+    const win = (app: string, w: number, alpha: number) => ({ pid: 1, app, title: '', windowID: 1, bounds: { x: 0, y: 0, width: w, height: w }, layer: 8, alpha, minimized: false });
+    m.listWindows.mockResolvedValue({ windows: [win('UserNotificationCenter', 0, 1), win('SecurityAgent', 200, 0)] });
+    m.activeWindow.mockResolvedValue({ pid: 5, app: 'TextEdit', title: '', windowID: 2, bounds: {}, layer: 0, alpha: 1, minimized: false });
+    const r = await executeTool('invoke_element', { name: 'Bold' }, { viaModel: true });
+    expect(r.text).not.toContain('SYSTEM_PROMPT');
+  });
+
+  it('Windows: a credential prompt that is visible but not in front is refused', async () => {
+    const w = (handle: number, processName: string) => ({ handle, processId: handle, processName, title: 'x', exStyle: 0, style: 0, bounds: { x: 0, y: 0, width: 10, height: 10 } });
+    m.psScript.mockResolvedValue({ stdout: JSON.stringify({ foreground: 1, candidates: [w(1, 'notepad'), w(2, 'CredentialUIBroker')], success: true }), stderr: '' });
+    const r = await executeTool('smart_click', { target: 'Save' }, { viaModel: true });
+    expect(r.text).toContain('(error:SYSTEM_PROMPT)');
+    expect(r.text).toContain('CredentialUIBroker');
   });
 
   it('refuses a name-first click on the hands path', async () => {

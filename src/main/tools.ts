@@ -5690,18 +5690,27 @@ const CAPTURING_HANDS = new Set([...CAPTURING_FALLBACKS, 'ocr_read_screen']);
 export { HANDS_TOOLS };
 
 /**
- * The foreground process, for the system-prompt guard. Throws on any failure (the
- * caller lets the call through). Windows: the persistent host's get-foreground-window
- * (tens of ms, unmeasured); macOS: the bridge's active window.
+ * The process of an OS prompt on screen, else the foreground process, for the
+ * system-prompt guard. Throws on any failure (the caller lets the call through).
+ * A prompt need not be in front: on macOS a UserNotificationCenter consent
+ * dialog sits at layer 8 while the frontmost app stays the one underneath (Mac
+ * test 2026-12-19), so every on-screen window is swept, whatever its layer.
+ * Windows: the persistent host's visible top-level windows; macOS: the bridge.
  */
 async function lookupForegroundProcess(): Promise<string | null> {
   const work = async (): Promise<string | null> => {
     if (process.platform === 'win32') {
       const { stdout } = await psScript('get-foreground-window.ps1', { ExcludeProcessId: process.pid }, { timeoutMs: 2000, idempotent: true });
       const snap = parseForegroundSnapshot(stdout.trim());
-      return snap?.candidates.find((w) => w.handle === snap.foreground)?.processName ?? null;
+      const prompt = snap?.candidates.find((w) => protectedProcess(w.processName));
+      return prompt?.processName ?? snap?.candidates.find((w) => w.handle === snap.foreground)?.processName ?? null;
     }
-    if (process.platform === 'darwin' && macBridge.isBridgeAvailable()) return (await macForegroundWindow()).app || null;
+    if (process.platform === 'darwin' && macBridge.isBridgeAvailable()) {
+      const { windows } = await macBridge.listWindows({ onScreenOnly: true, allLayers: true });
+      const prompt = windows.find((w) => protectedProcess(w.app) && w.alpha > 0 && w.bounds.width > 0 && w.bounds.height > 0);
+      if (prompt) return prompt.app;
+      return (await macForegroundWindow()).app || null;
+    }
     return null;
   };
   return Promise.race([work(), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('foreground lookup timed out')), 2500).unref?.())]);
