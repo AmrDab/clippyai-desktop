@@ -70,11 +70,11 @@ beforeEach(() => {
   vi.setSystemTime(clock);
   m.order.length = 0;
   m.skipBody = false;
+  setPlatform('win32'); // before resetHandsMode: the default depends on the platform (legacy on macOS)
   resetHandsMode();
   m.handsCall.mockReset().mockResolvedValue({ text: 'clicked' });
   m.psScript.mockReset().mockResolvedValue(foreground('notepad'));
   m.activeWindow.mockReset();
-  setPlatform('win32');
 });
 afterEach(() => { vi.useRealTimers(); setPlatform(originalPlatform); });
 

@@ -11,6 +11,11 @@ import { getHandsMode, setHandsMode, resetHandsMode } from '../src/main/hands-mo
 beforeEach(() => { resetHandsMode(); info.mockClear(); });
 
 describe('hands mode from the server (/v1/turn `hands`)', () => {
+  // Pinned: the default depends on the platform (legacy on macOS, see 'default by platform').
+  const real = process.platform;
+  beforeEach(() => { Object.defineProperty(process, 'platform', { value: 'win32' }); resetHandsMode(); info.mockClear(); });
+  afterEach(() => { Object.defineProperty(process, 'platform', { value: real }); });
+
   it('is clawdcursor until the server says otherwise', () => {
     expect(getHandsMode()).toBe('clawdcursor');
   });
