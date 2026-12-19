@@ -119,7 +119,8 @@ const POINT_IN_TEXT = new Set(['smart_click', 'invoke_element']);
 function pointFromText(text: string): Pt | null {
   if (!text || text.startsWith('(')) return null;
   let last: RegExpExecArray | null = null;
-  for (const m of text.matchAll(/\bat (-?\d+),(-?\d+)\b/g)) last = m;
+  // "... at 812,640" (OCR / bounds) or "... via coordinate fallback (400,300)" (invoke_element).
+  for (const m of text.matchAll(/(?:\bat |fallback(?: after error)? \()(-?\d+),(-?\d+)\b/g)) last = m;
   return last ? { x: Number(last[1]), y: Number(last[2]) } : null;
 }
 

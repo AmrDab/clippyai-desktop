@@ -178,3 +178,13 @@ describe('a dropped connection', () => {
     expect(said).toEqual([]);
   });
 });
+
+describe('read_screen arguments', () => {
+  it('mode ocr is ocr_read_screen, find is find_element, the rest is a plain read', async () => {
+    const { handsTarget } = await import('../src/main/hands');
+    expect(handsTarget('read_screen', { mode: 'ocr', find: 'x' })).toEqual({ tool: 'ocr_read_screen', params: {} });
+    expect(handsTarget('read_screen', { find: ' Send ' })).toEqual({ tool: 'find_element', params: { name: 'Send' } });
+    expect(handsTarget('read_screen', { mode: 'accessibility' })).toEqual({ tool: 'read_screen', params: {} });
+    expect(handsTarget('smart_click', { target: 'OK' })).toEqual({ tool: 'smart_click', params: { target: 'OK' } });
+  });
+});

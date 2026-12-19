@@ -61,3 +61,10 @@ describe('pointAfter reads clawdcursor result text', () => {
     expect(pointAfter('smart_click', { text: 'x', receipt })).toEqual({ x: 120, y: 210 });
   });
 });
+
+describe('pointAfter reads invoke_element coordinate fallbacks', () => {
+  it('"via coordinate fallback (x,y)" and "after error (x,y)"', () => {
+    expect(pointAfter('invoke_element', { text: 'Invoked "Save" via coordinate fallback (400,300)' })).toEqual({ x: 400, y: 300 });
+    expect(pointAfter('invoke_element', { text: 'Invoked "Save" via coordinate fallback after error (12,34)' })).toEqual({ x: 12, y: 34 });
+  });
+});

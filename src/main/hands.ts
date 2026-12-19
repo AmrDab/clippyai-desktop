@@ -79,8 +79,20 @@ async function ensureHandsReady(): Promise<boolean> {
   }
 }
 
-async function run(tool: string, params: Record<string, unknown>): Promise<ToolResult> {
+/**
+ * The model's read_screen carries Clippy's arguments (mode, find); clawdcursor's
+ * read_screen has neither. mode "ocr" is its ocr_read_screen, find is find_element.
+ */
+export function handsTarget(tool: string, params: Record<string, unknown>): { tool: string; params: Record<string, unknown> } {
+  if (tool !== 'read_screen') return { tool, params };
+  if (params.mode === 'ocr') return { tool: 'ocr_read_screen', params: {} };
+  if (typeof params.find === 'string' && params.find.trim()) return { tool: 'find_element', params: { name: params.find.trim() } };
+  return { tool, params: {} };
+}
+
+async function run(asked: string, askedParams: Record<string, unknown>): Promise<ToolResult> {
   if (!(await ensureHandsReady())) return unavailable();
+  const { tool, params } = handsTarget(asked, askedParams);
   const args = tier5Args(tool, params);
   const timeout = LONG_CALL_TIMEOUT_MS[tool] ?? CALL_TIMEOUT_MS;
   const first = await callClawdToolChecked(tool, args, timeout);
