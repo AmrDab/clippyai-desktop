@@ -79,3 +79,9 @@ describe('invoke_element fails closed', () => {
     expect(governedView('invoke_element', { name: 'Delete', action: ' Get-Value ' })).toBeNull();
   });
 });
+
+describe('invoke_element identifiers are judged one by one', () => {
+  it('a harmless or excluded name cannot hide a risky automationId', () => {
+    expect(risk('invoke_element', { name: "Don't send", automationId: 'Send' })?.class).toBe('destructive_send');
+  });
+});

@@ -305,8 +305,15 @@ export function labelFromArgs(tool: string, args: Record<string, unknown>): stri
  */
 export function classifyRisk(input: RiskInput): RiskVerdict | null {
   if (input.tool === 'invoke_element') {
-    const v = governedView(input.tool, input.args);
-    return v ? classifyRisk({ ...input, tool: v.tool, args: v.args }) : null;
+    // Each identifier is judged on its own, so an exclusion matched in one cannot hide a rule matched in the other.
+    const ids = [input.args.name, input.args.automationId].filter(v => v !== undefined && v !== null && v !== '');
+    for (const id of ids.length ? ids : ['']) {
+      const v = governedView(input.tool, { ...input.args, name: id, automationId: undefined });
+      if (!v) return null;
+      const r = classifyRisk({ ...input, tool: v.tool, args: v.args });
+      if (r) return r;
+    }
+    return null;
   }
   const { tool, args } = input;
   if (!GOVERNED_TOOLS.has(tool)) return null;

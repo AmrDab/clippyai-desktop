@@ -87,10 +87,10 @@ export function noteToolRan(tool: string, params: Record<string, unknown> | unde
     const cut = Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r'));
     typedLine = cut >= 0 ? text.slice(cut + 1) : (typedLine + text).slice(-4000);
   } else if (tool === 'invoke_element' && String(params?.action ?? '').trim().toLowerCase() === 'set-value') {
-    // A set-value replaces the whole field: the line in it is the value's last line.
+    // Kept like typing (fail closed): whether a set-value replaced or added to the field is not known here.
     const text = String(params?.value ?? '');
     const cut = Math.max(text.lastIndexOf('\n'), text.lastIndexOf('\r'));
-    typedLine = (cut >= 0 ? text.slice(cut + 1) : text).slice(-4000);
+    typedLine = cut >= 0 ? text.slice(cut + 1) : (typedLine + text).slice(-4000);
   } else if (tool === 'key_press' && /(^|\+)(enter|return)$/i.test(String(params?.key ?? params?.combo ?? ''))) {
     typedLine = '';
   }
