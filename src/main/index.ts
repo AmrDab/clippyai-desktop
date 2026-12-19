@@ -558,7 +558,6 @@ function wireMacReshow(brainRef: Brain, mw: BrowserWindow): void {
     isQuitting: () => quitState.isQuitting(),
     isAwake: () => brainRef.getMode() === 'awake',
     appHidden: () => app.isHidden(),
-    isVisible: () => !mw.isDestroyed() && mw.isVisible(),
     showInactive: () => { if (!mw.isDestroyed()) mw.showInactive(); },
     now: () => Date.now(),
     later: (fn, ms) => { setTimeout(fn, ms); },

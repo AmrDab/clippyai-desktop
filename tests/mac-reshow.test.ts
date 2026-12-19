@@ -4,13 +4,12 @@ import { createMacReshow, RESHOW_MIN_GAP_MS, type ReshowDeps } from '../src/main
 function setup(over: Partial<ReshowDeps> = {}) {
   let t = 0;
   const timers: Array<() => void> = [];
-  const state = { shows: 0, visible: false, awake: true, quitting: false, appHidden: false };
+  const state = { shows: 0, awake: true, quitting: false, appHidden: false };
   const deps: ReshowDeps = {
     platform: 'darwin',
     isQuitting: () => state.quitting,
     isAwake: () => state.awake,
     appHidden: () => state.appHidden,
-    isVisible: () => state.visible,
     showInactive: () => { state.shows++; },
     now: () => t,
     later: (fn) => { timers.push(fn); },
@@ -29,8 +28,8 @@ describe('mac-reshow', () => {
     expect(s.state.shows).toBe(1);
   });
 
-  it('leaves our own hides alone: asleep, quitting, the app hidden, or already back', () => {
-    for (const k of ['awake', 'quitting', 'appHidden', 'visible'] as const) {
+  it('leaves our own hides alone: asleep, quitting, or the app hidden', () => {
+    for (const k of ['awake', 'quitting', 'appHidden'] as const) {
       const s = setup();
       if (k === 'awake') s.state.awake = false; else s.state[k] = true;
       s.onHide(); s.flush();
