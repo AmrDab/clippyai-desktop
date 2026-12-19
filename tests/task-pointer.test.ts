@@ -10,7 +10,7 @@ vi.mock('../src/main/win-host', () => ({ psScript: vi.fn() }));
 
 import { createTaskPointer, type TaskPointerDeps } from '../src/main/task-pointer';
 
-const FILES = { arrow: 'C:\\c\\clippy-arrow.cur', hand: 'C:\\c\\clippy-hand.cur' };
+const FILE = 'C:\\c\\clippy-blank.cur';
 
 function setup(over: Partial<TaskPointerDeps> = {}, markerExists = false) {
   const order: string[] = [];
@@ -18,8 +18,9 @@ function setup(over: Partial<TaskPointerDeps> = {}, markerExists = false) {
   const deps: TaskPointerDeps = {
     platform: 'win32',
     markerPath: () => 'C:\\userData\\task-pointer-on',
-    files: () => FILES,
-    run: vi.fn(async (mode, f) => { order.push(`run:${mode}${mode === 'on' ? `:${f.arrow}|${f.hand}` : ''}`); }),
+    cursorFile: () => FILE,
+    startWatchdog: vi.fn(() => { order.push('watchdog'); }),
+    run: vi.fn(async (mode, f) => { order.push(`run:${mode}${mode === 'on' ? `:${f}` : ''}`); }),
     restoreSync: vi.fn(() => { order.push('restoreSync'); }),
     fs: {
       writeFileSync: () => { marker.exists = true; order.push('marker:write'); },
@@ -41,7 +42,7 @@ describe('task pointer', () => {
     expect(tp.isOn()).toBe(true);
     await tp.end();
     expect(tp.isOn()).toBe(false);
-    expect(order).toEqual(['marker:write', `run:on:${FILES.arrow}|${FILES.hand}`, 'run:off', 'marker:delete']);
+    expect(order).toEqual(['marker:write', 'watchdog', `run:on:${FILE}`, 'run:off', 'marker:delete']);
   });
 
   it('begin twice swaps once; end without begin does nothing', async () => {
@@ -110,5 +111,11 @@ describe('task pointer', () => {
     expect(deps.run).not.toHaveBeenCalled();
     expect(deps.restoreSync).not.toHaveBeenCalled();
     expect(tp.isOn()).toBe(false);
+  });
+
+  it('the restore-on-exit watchdog starts once, with the first swap', async () => {
+    const { tp, deps } = setup();
+    await tp.begin(); await tp.end(); await tp.begin(); await tp.end();
+    expect(deps.startWatchdog).toHaveBeenCalledTimes(1);
   });
 });

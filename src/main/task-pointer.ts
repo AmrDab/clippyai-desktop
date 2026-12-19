@@ -1,22 +1,28 @@
 /**
- * task-pointer.ts — the real mouse pointer turns into Clippy's while he rides it.
+ * task-pointer.ts — while he rides the pointer, Clippy himself IS the pointer.
  *
- * Windows only (macOS apps cannot restyle the system pointer: he only rides
- * along there). begin() swaps the normal arrow and the hand for the .cur files
- * in assets/cursors (SetSystemCursor, via the persistent PowerShell host and
- * assets/scripts/task-pointer.ps1: no native build); end() puts the user's own
- * scheme back (SPI_SETCURSORS reloads it, whatever it is).
+ * Windows only (macOS apps cannot hide the system pointer for other apps: he
+ * only rides along there). begin() makes every system pointer shape invisible
+ * (assets/cursors/clippy-blank.cur via SetSystemCursor, through the persistent
+ * PowerShell host and assets/scripts/task-pointer.ps1: no native build), so
+ * only Clippy shows where the pointer is (owner 2026-12-18: "just clippy
+ * himself", not a small Clippy on an arrow); end() puts the user's own scheme
+ * back (SPI_SETCURSORS reloads it, whatever it is).
  *
- * Crash safety: a marker file in userData says "the pointer is Clippy's". It is
- * written before the swap and deleted after the restore, so a start after a
- * hard kill finds it and restores (restoreStale). A quit or process exit while
- * on restores synchronously. A failure only logs; it never fails a task.
+ * Crash safety (an invisible pointer must never be left behind):
+ *   - a marker file in userData, written before the swap and deleted after the
+ *     restore: a start after a hard kill finds it and restores (restoreStale);
+ *   - a quit or process exit while on restores synchronously;
+ *   - a detached watchdog started with the first swap waits for Clippy's
+ *     process to end and then restores, which covers a hard kill with no
+ *     restart (restoring when nothing was swapped is harmless).
+ * A failure only logs; it never fails a task.
  *
  * The core takes its effects as deps so it is unit-tested with fakes.
  */
 
 import { app } from 'electron';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { createLogger } from './logger';
@@ -25,10 +31,12 @@ import { psScript } from './win-host';
 export interface TaskPointerDeps {
   platform: string;
   markerPath(): string;
-  /** The two .cur files. */
-  files(): { arrow: string; hand: string };
+  /** The invisible .cur every pointer shape becomes. */
+  cursorFile(): string;
   /** task-pointer.ps1 in the PowerShell host. Rejects on failure. */
-  run(mode: 'on' | 'off', files: { arrow: string; hand: string }): Promise<void>;
+  run(mode: 'on' | 'off', cursorFile: string): Promise<void>;
+  /** Starts the restore-on-exit watchdog (once per app run). */
+  startWatchdog(): void;
   /** The same restore, blocking (quit / process exit, where the host is going away). */
   restoreSync(): void;
   fs: { writeFileSync(p: string, d: string): void; unlinkSync(p: string): void; existsSync(p: string): boolean };
@@ -38,6 +46,7 @@ export interface TaskPointerDeps {
 export function createTaskPointer(deps: TaskPointerDeps) {
   const win = deps.platform === 'win32';
   let on = false;
+  let watchdog = false;
   // begin / end / restoreStale never overlap: each waits for the one before.
   let chain: Promise<void> = Promise.resolve();
   const enqueue = (job: () => Promise<void>): Promise<void> => (chain = chain.then(job, job));
@@ -50,8 +59,9 @@ export function createTaskPointer(deps: TaskPointerDeps) {
       if (on) return;
       try {
         deps.fs.writeFileSync(deps.markerPath(), String(Date.now())); // before the swap
+        if (!watchdog) { watchdog = true; try { deps.startWatchdog(); } catch { /* the marker still covers the next start */ } }
         on = true;
-        await deps.run('on', deps.files());
+        await deps.run('on', deps.cursorFile());
         deps.log.info('Task.pointer', { event: 'on', ok: true });
       } catch (err) {
         deps.log.info('Task.pointer', { event: 'on', ok: false, err: String(err) });
@@ -65,7 +75,7 @@ export function createTaskPointer(deps: TaskPointerDeps) {
     return enqueue(async () => {
       if (!on) return;
       try {
-        await deps.run('off', deps.files());
+        await deps.run('off', deps.cursorFile());
         on = false;
         rmMarker();
         deps.log.info('Task.pointer', { event: 'off', ok: true });
@@ -83,7 +93,7 @@ export function createTaskPointer(deps: TaskPointerDeps) {
     return enqueue(async () => {
       if (on || !deps.fs.existsSync(deps.markerPath())) return;
       try {
-        await deps.run('off', deps.files());
+        await deps.run('off', deps.cursorFile());
         rmMarker();
         deps.log.info('Task.pointer', { event: 'restore_stale', ok: true });
       } catch (err) {
@@ -128,13 +138,25 @@ function restoreCursorsBlocking(): void {
   execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', RESTORE_CODE], { timeout: 5000, windowsHide: true });
 }
 
+/** A detached PowerShell that waits for this process to end, then restores the pointers. */
+function startRestoreWatchdog(): void {
+  if (process.platform !== 'win32') return;
+  const code = `try { Wait-Process -Id ${process.pid} -ErrorAction SilentlyContinue } catch {}; ${RESTORE_CODE}`;
+  const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', code], {
+    detached: true, stdio: 'ignore', windowsHide: true,
+  });
+  child.unref();
+  log.info('Task.pointer', { event: 'watchdog', pid: child.pid });
+}
+
 export const taskPointer = createTaskPointer({
   platform: process.platform,
   markerPath: () => path.join(app.getPath('userData'), 'task-pointer-on'),
-  files: () => ({ arrow: path.join(cursorsDir(), 'clippy-arrow.cur'), hand: path.join(cursorsDir(), 'clippy-hand.cur') }),
-  run: async (mode, f) => {
-    await psScript('task-pointer.ps1', { Mode: mode, ...(mode === 'on' ? { Arrow: f.arrow, Hand: f.hand } : {}) }, { timeoutMs: 8000 });
+  cursorFile: () => path.join(cursorsDir(), 'clippy-blank.cur'),
+  run: async (mode, file) => {
+    await psScript('task-pointer.ps1', { Mode: mode, ...(mode === 'on' ? { Cursor: file } : {}) }, { timeoutMs: 8000 });
   },
+  startWatchdog: startRestoreWatchdog,
   restoreSync: restoreCursorsBlocking,
   fs,
   log,

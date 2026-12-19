@@ -1,19 +1,16 @@
 <#
 .SYNOPSIS
-    Turns the system mouse pointer into Clippy's (Mode on) or back into the
-    user's own (Mode off) while a task runs.
+    Hides every system pointer shape while Clippy rides the pointer (Mode on:
+    Clippy himself is the pointer), or puts the user's own back (Mode off).
 .PARAMETER Mode
-    on  - the normal arrow and the hand pointer become the given .cur files.
+    on  - every standard pointer shape becomes the given (invisible) .cur.
     off - SPI_SETCURSORS: reloads the user's own cursor scheme, whatever it is.
-.PARAMETER Arrow
-    .cur for OCR_NORMAL (the arrow).
-.PARAMETER Hand
-    .cur for OCR_HAND (the link hand).
+.PARAMETER Cursor
+    The .cur every shape becomes.
 #>
 param(
     [Parameter(Mandatory = $true)][ValidateSet('on', 'off')][string]$Mode,
-    [string]$Arrow = "",
-    [string]$Hand = ""
+    [string]$Cursor = ""
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,12 +30,14 @@ public static class ClippyTaskPointer {
 '@
     }
     if ($Mode -eq 'on') {
-        # SetSystemCursor takes ownership of the handle: each id gets its own, freshly loaded.
-        foreach ($pair in @(@(32512, $Arrow), @(32649, $Hand))) {
-            if (-not [System.IO.File]::Exists($pair[1])) { throw "cursor file not found: $($pair[1])" }
-            $h = [ClippyTaskPointer]::LoadCursorFromFileW($pair[1])
-            if ($h -eq [IntPtr]::Zero) { throw "LoadCursorFromFileW failed for $($pair[1])" }
-            if (-not [ClippyTaskPointer]::SetSystemCursor($h, [uint32]$pair[0])) { throw "SetSystemCursor failed for $($pair[0])" }
+        if (-not [System.IO.File]::Exists($Cursor)) { throw "cursor file not found: $Cursor" }
+        # Every OCR_* shape: normal, ibeam, wait, cross, up, the four sizes, size-all, no, hand, app-starting, help.
+        $ids = 32512, 32513, 32514, 32515, 32516, 32642, 32643, 32644, 32645, 32646, 32648, 32649, 32650, 32651
+        foreach ($id in $ids) {
+            # SetSystemCursor takes ownership of the handle: each id gets its own, freshly loaded.
+            $h = [ClippyTaskPointer]::LoadCursorFromFileW($Cursor)
+            if ($h -eq [IntPtr]::Zero) { throw "LoadCursorFromFileW failed for $Cursor" }
+            if (-not [ClippyTaskPointer]::SetSystemCursor($h, [uint32]$id)) { throw "SetSystemCursor failed for $id" }
         }
     } else {
         if (-not [ClippyTaskPointer]::SystemParametersInfoW(0x0057, 0, [IntPtr]::Zero, 0)) { throw "SPI_SETCURSORS failed" }

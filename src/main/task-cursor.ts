@@ -11,8 +11,8 @@
  * Stop) he glides back to EXACTLY where he started. Windows and macOS;
  * elsewhere every call is a no-op.
  *
- * On Windows the pointer itself turns into a Clippy-styled one while he rides
- * it (task-pointer.ts) and is put back at the end. macOS cannot restyle the
+ * On Windows the system pointer is hidden while he rides it, so Clippy himself
+ * is the pointer (task-pointer.ts); it is put back at the end. macOS cannot hide the
  * system pointer: he only rides along.
  *
  * While he rides (and while one of his own actions runs) his window lets mouse
