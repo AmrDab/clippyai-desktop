@@ -922,6 +922,8 @@ export class Brain {
   constructor(win: BrowserWindow) {
     this.win = win;
     // Lines from the hands (a cold start, a restart) go to the bubble like any other speech, and are spoken when voice is on.
+    // An approval card is a moment the user must see and click: the ride (his pointer, click-through, hidden bubble) ends first.
+    approvalMod.setBeforeCard(() => taskCursor.stopRide());
     setHandsNotifier((text) => {
       log.info('Clippy.say', { text, animation: 'Searching', trigger: 'hands' });
       this.emit('clippy-speak', { text, animate: 'Searching' });

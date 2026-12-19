@@ -233,6 +233,10 @@ contextBridge.exposeInMainWorld('clippy', {
     ipcRenderer.on('working-start', () => cb());
   },
   // v0.22 — carries how the task ended (done / stopped / stuck / …).
+  // While Clippy rides the real pointer the bubble is hidden: lines are spoken, not shown.
+  onRideState: (cb: (p: { riding: boolean }) => void) => {
+    ipcRenderer.on('ride-state', (_e, p) => cb(p));
+  },
   onWorkingStop: (cb: (payload?: { outcome?: string }) => void) => {
     ipcRenderer.on('working-stop', (_e, payload) => cb(payload));
   },

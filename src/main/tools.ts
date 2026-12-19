@@ -5672,6 +5672,8 @@ const INPUT_GENERATING_TOOLS = new Set([
   'mouse_down', 'mouse_up', 'mouse_move_relative',
   'type_text', 'key_press', 'key_down', 'key_up',
   'smart_click', 'smart_type',
+  // clawdcursor's focus / minimize send input too (a takeover with no grace, live test 2026-12-19).
+  'focus_window', 'minimize_window',
   'cdp_click', 'cdp_type', 'cdp_scroll', 'cdp_select_option',
   'browser_click', 'browser_type',
   'write_clipboard', 'set_field_value', 'replace_focused_text',

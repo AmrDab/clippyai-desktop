@@ -33,6 +33,7 @@ import { screen } from 'electron';
 import { createLogger } from './logger';
 import type { ToolResult } from './types/tool-result';
 import { taskPointer } from './task-pointer';
+import { setRideLock } from './ride-lock';
 
 export interface Rect { x: number; y: number; width: number; height: number }
 export interface Pt { x: number; y: number }
@@ -46,12 +47,21 @@ export interface CursorWindow {
   setIgnoreMouseEvents(ignore: boolean, options?: { forward?: boolean }): void;
 }
 
+/** The ride lock and the renderer's 'ride-state' (production wiring at the bottom). */
+export type RideHook = (riding: boolean, win: CursorWindow) => void;
+
 export interface TaskCursorDeps {
   platform: string;
   /** The real mouse pointer, in DIP (Electron screen.getCursorScreenPoint). May throw. */
   pointer(): Pt;
   /** The Clippy-styled system pointer (Windows; a no-op elsewhere). */
   pointerStyle: { begin(): Promise<void>; end(): Promise<void> };
+  /**
+   * Called when he starts / stops riding: turns the click-through lock (ride-lock.ts)
+   * on / off and tells the renderer to hide the bubble / allow it again. Off is called
+   * BEFORE his window is made clickable again.
+   */
+  ride: RideHook;
   /** Poll interval of the pointer while he rides it (~30 Hz). */
   followMs: number;
   /** Work area of the display nearest this DIP point. */
@@ -212,7 +222,7 @@ export function createTaskCursor(deps: TaskCursorDeps) {
    * same bottom-right corner (the bubble grows from that corner).
    */
   function end(): Promise<void> {
-    stopFollowing();
+    void stopFollowing();
     if (!active) return endPromise;
     active = false;
     const w = win; const h = home;
@@ -262,6 +272,7 @@ export function createTaskCursor(deps: TaskCursorDeps) {
     lastPt = p;
     if (first) {
       following = true;
+      try { deps.ride(true, win); } catch { /* best effort */ }
       try { win.setIgnoreMouseEvents(true, { forward: true }); } catch { /* best effort */ }
       void deps.pointerStyle.begin().catch(() => { /* logged by task-pointer */ });
       deps.log.info('Task.cursor', { event: 'follow_start', point: p });
@@ -277,17 +288,31 @@ export function createTaskCursor(deps: TaskCursorDeps) {
     } catch { /* never fail a task over this */ }
   }
 
-  /** Stop riding: the polling, the pass-through and the Clippy pointer. Idempotent, safe on every exit path. */
-  function stopFollowing(): void {
+  /**
+   * Stop riding: the polling, the click-through lock, the bubble hiding and the
+   * Clippy pointer. Idempotent, safe on every exit path. Resolves once the user's
+   * own pointer is back.
+   */
+  function stopFollowing(): Promise<void> {
     if (followTimer) { clearInterval(followTimer); followTimer = null; }
     const was = following;
     inputStarted = false; following = false; arriving = false; lastPt = null;
     if (was) {
+      try { if (win) deps.ride(false, win); } catch { /* best effort */ }
       try { if (alive(win)) win.setIgnoreMouseEvents(false); } catch { /* window gone */ }
       deps.log.info('Task.cursor', { event: 'follow_stop' });
     }
     // Always asked: a task that never moved the pointer has nothing to restore (no-op there).
-    void deps.pointerStyle.end().catch(() => { /* logged by task-pointer */ });
+    return deps.pointerStyle.end().catch(() => { /* logged by task-pointer */ });
+  }
+
+  /**
+   * A moment the user must see or click something (an approval card, a question,
+   * a sign-in): the ride stops first, with his pointer back and his window
+   * clickable. The task goes on; the next input tool starts the ride again.
+   */
+  function stopRide(): Promise<void> {
+    return stopFollowing();
   }
 
   /**
@@ -329,7 +354,7 @@ export function createTaskCursor(deps: TaskCursorDeps) {
     }
   }
 
-  return { begin, end, moveTo, noteInput, aroundTool, withCaptureProtection, isActive: () => active, isFollowing: () => following };
+  return { begin, end, moveTo, noteInput, stopRide, aroundTool, withCaptureProtection, isActive: () => active, isFollowing: () => following };
 }
 
 // ── Production wiring ────────────────────────────────────────────────────────
@@ -340,6 +365,10 @@ export const taskCursor = createTaskCursor({
   platform: process.platform,
   pointer: () => screen.getCursorScreenPoint(),
   pointerStyle: taskPointer,
+  ride: (riding, w) => {
+    setRideLock(riding);
+    (w as unknown as { webContents?: { isDestroyed(): boolean; send(ch: string, p: unknown): void } }).webContents?.send('ride-state', { riding });
+  },
   followMs: 33,
   workAreaAt: (dip) => screen.getDisplayNearestPoint(dip).workArea,
   log,

@@ -237,6 +237,7 @@ interface Window {
     activeModel?: () => Promise<string | null>;
     /** v0.16.0 — task-in-progress animation loop signals */
     onWorkingStart?: (cb: () => void) => void;
+    onRideState?: (cb: (p: { riding: boolean }) => void) => void;
     onWorkingStop?: (cb: (payload?: { outcome?: string }) => void) => void;
     /** Step ticker: called before each tool so the bubble can show what Clippy is doing. */
     onTaskStep?: (cb: (step: { label: string; tool: string }) => void) => void;

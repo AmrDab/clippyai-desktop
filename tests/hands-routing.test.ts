@@ -134,6 +134,24 @@ describe('hands mode legacy', () => {
   });
 });
 
+describe('takeover grace for clawdcursor\'s input tools', () => {
+  it('focus_window holds the grace (its focus sends input: live test 2026-12-19)', async () => {
+    await executeTool('focus_window', { title: 'Notepad' }, model);
+    expect(m.order).toEqual(['grace:focus_window:75000', 'around:focus_window', 'grace-after:focus_window']);
+  });
+  it('minimize_window too (in-process or not)', async () => {
+    await executeTool('minimize_window', { title: 'Notepad' });
+    expect(m.order[0]).toMatch(/^grace:minimize_window:/);
+  });
+  it('the reads send no input: no grace', async () => {
+    for (const t of ['read_screen', 'ocr_read_screen', 'smart_read', 'get_active_window', 'get_windows', 'get_focused_element', 'find_element', 'wait_for_element']) {
+      m.order.length = 0;
+      await executeTool(t, {}, model);
+      expect(m.order.some((o) => o.startsWith('grace:')), t).toBe(false);
+    }
+  });
+});
+
 describe('name-first tools', () => {
   it('invoke_element, find_element, wait_for_element always run in clawdcursor, in either mode', async () => {
     for (const mode of ['clawdcursor', 'legacy'] as const) {

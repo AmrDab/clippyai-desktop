@@ -40,6 +40,7 @@ function fakeWin(start: Rect) {
 const mouse: Pt = { x: 0, y: 0 };
 const style = { calls: [] as string[], begin: async () => { style.calls.push('begin'); }, end: async () => { style.calls.push('end'); } };
 const FOLLOW_MS = 33;
+const rideLog: Array<'on' | 'off'> = [];
 
 function make(over: Partial<Parameters<typeof createTaskCursor>[0]> = {}) {
   return createTaskCursor({
@@ -47,6 +48,7 @@ function make(over: Partial<Parameters<typeof createTaskCursor>[0]> = {}) {
     pointer: () => ({ ...mouse }),
     pointerStyle: style,
     followMs: FOLLOW_MS,
+    ride: (on) => { rideLog.push(on ? 'on' : 'off'); },
     workAreaAt: () => WA,
     log: { info() {} },
     protectionSettleMs: 0,
@@ -54,7 +56,7 @@ function make(over: Partial<Parameters<typeof createTaskCursor>[0]> = {}) {
   });
 }
 
-beforeEach(() => { vi.useFakeTimers(); mouse.x = 0; mouse.y = 0; style.calls.length = 0; });
+beforeEach(() => { vi.useFakeTimers(); mouse.x = 0; mouse.y = 0; style.calls.length = 0; rideLog.length = 0; });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('placeOn: he lands on the point', () => {
@@ -470,5 +472,67 @@ describe('every way a task ends puts the pointer back', () => {
     const tc = make();
     await tc.end();
     expect(style.calls).toEqual(['end']);
+  });
+});
+
+describe('the ride lock, and a user moment ending the ride', () => {
+  const HOME: Rect = { x: 1760, y: 920, width: 140, height: 110 };
+  const moveMouse = async (x: number, y: number, ms = 600): Promise<void> => { mouse.x = x; mouse.y = y; await vi.advanceTimersByTimeAsync(ms); };
+
+  it('the lock and the renderer hear about the ride: on at follow_start, off when it stops', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w); tc.noteInput();
+    expect(rideLog).toEqual([]);
+    await moveMouse(500, 400);
+    expect(rideLog).toEqual(['on']);
+    const e = tc.end();
+    await vi.advanceTimersByTimeAsync(600);
+    await e;
+    expect(rideLog).toEqual(['on', 'off']);
+  });
+
+  it('the lock is released BEFORE his window becomes clickable again', async () => {
+    const events: string[] = [];
+    const tc = make({ ride: (on) => { events.push(`lock:${on}`); } }); const w = fakeWin(HOME);
+    const set = w.setIgnoreMouseEvents;
+    w.setIgnoreMouseEvents = (f, o) => { events.push(`ignore:${f}`); set(f, o); };
+    tc.begin(w); tc.noteInput();
+    await moveMouse(500, 400);
+    await tc.stopRide();
+    expect(events).toEqual(['lock:true', 'ignore:true', 'lock:false', 'ignore:false']);
+  });
+
+  it('stopRide: pointer back, click-through off, no more following; the task goes on', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w); tc.noteInput();
+    await moveMouse(500, 400);
+    expect(tc.isFollowing()).toBe(true);
+    await tc.stopRide();
+    expect(tc.isFollowing()).toBe(false);
+    expect(tc.isActive()).toBe(true);
+    expect(style.calls).toEqual(['begin', 'end']);
+    expect(w.passThrough.at(-1)).toBe(false);
+    const n = w.sets.length;
+    await moveMouse(900, 700, 300); // not polled any more
+    expect(w.sets.length).toBe(n);
+  });
+
+  it('after the user answered, the next input tool starts the ride again', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w); tc.noteInput();
+    await moveMouse(500, 400);
+    await tc.stopRide();
+    tc.noteInput();
+    await moveMouse(800, 600);
+    expect(tc.isFollowing()).toBe(true);
+    expect(rideLog).toEqual(['on', 'off', 'on']);
+    expect(style.calls).toEqual(['begin', 'end', 'begin']);
+  });
+
+  it('stopRide with no ride running is harmless', async () => {
+    const tc = make(); const w = fakeWin(HOME);
+    tc.begin(w);
+    await expect(tc.stopRide()).resolves.toBeUndefined();
+    expect(rideLog).toEqual([]);
   });
 });

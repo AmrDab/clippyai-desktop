@@ -13,6 +13,7 @@ import * as windowFollowMod from './window-follow';
 import * as quitState from './quit-state';
 import { clampRectToDisplay, clampMoveToDisplay, rectNeedsClamp } from './window-geometry';
 import { appIconPath } from './app-icon';
+import { isRideLocked, applyIgnoreMouse } from './ride-lock';
 
 const log = createLogger('Window');
 
@@ -258,7 +259,8 @@ export function createWindow(): BrowserWindow {
   function resizeTo(state: BubbleSizeState): void {
     if (win.isDestroyed()) return;
     // Click-through only ever applies to the expanded window; reset it on every other size.
-    if (state !== 'expanded') win.setIgnoreMouseEvents(false);
+    // While he rides the pointer it stays click-through whatever the size (ride-lock.ts).
+    if (isRideLocked() || state !== 'expanded') applyIgnoreMouse(win, false);
     if (state === currentSize) return; // idempotent
     const dims = dimsFor(state);
     const newW = dims.width;
@@ -347,8 +349,7 @@ export function createWindow(): BrowserWindow {
   // Clippy (forwarded mouse-moves still reach it, so it can turn this back off).
   ipcMain.on('window-ignore-mouse', (event, ignore: unknown) => {
     if (win.isDestroyed() || event.sender !== win.webContents) return;
-    if (ignore === true && currentSize === 'expanded') win.setIgnoreMouseEvents(true, { forward: true });
-    else win.setIgnoreMouseEvents(false);
+    applyIgnoreMouse(win, ignore === true && currentSize === 'expanded');
   });
 
   // Legacy IPC channels — kept for backward compatibility with callers

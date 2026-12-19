@@ -10,6 +10,7 @@ import { silentGapMs, AFTER_SPEECH_MS, type ScriptPayload, type ScriptLine } fro
 import { reactToDrop, lookFor, emptyDragState } from './drag-react';
 import { LiveClient } from './live';
 import { HandsFreeClient } from './handsfree';
+import { createRideState } from './ride-state';
 
 // Window.clippy types live in src/preload/api.d.ts (single source of truth).
 
@@ -198,6 +199,12 @@ async function init(): Promise<void> {
   // "Don't suggest this again" in the context menu knows which rule to deny.
   let currentRuleId: string | undefined;
 
+  // While he rides the real pointer his bubble stays hidden (it interrupted the work): what he
+  // says is still spoken and logged, just not shown. Main ends the ride before any card the
+  // user must see or click, and when the task ends.
+  const ride = createRideState();
+  window.clippy.onRideState?.(({ riding }) => { ride.set(riding); if (riding) bubbleCtrl.hide(); });
+
   window.clippy.onSpeak(({ text, animate, ruleId, tint, actions }) => {
     const safeText = text || '';
     const momentId = ruleId?.startsWith('moment:') ? ruleId.slice('moment:'.length) : '';
@@ -214,7 +221,7 @@ async function init(): Promise<void> {
       })), { tint: 'default', onDismiss: () => window.clippy.momentIgnored?.(momentId) });
       speakAloud(safeText);
     } else if (safeText) {
-      bubbleCtrl.speak(safeText, tint ? { tint } : {});
+      if (ride.showsBubble()) bubbleCtrl.speak(safeText, tint ? { tint } : {});
       speakAloud(safeText);
     }
     if (animate) clippyCtrl.playNamed(animate);
@@ -234,6 +241,7 @@ async function init(): Promise<void> {
   // A streamed reply arriving: live text only (no voice, no history); the
   // onSpeak above replaces it with the final reply.
   window.clippy.onSpeakPartial?.(({ taskId, text }) => {
+    if (!ride.showsBubble()) return;
     bubbleCtrl.showPartial(taskId, text || '');
   });
 

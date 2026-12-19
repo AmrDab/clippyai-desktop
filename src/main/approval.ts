@@ -85,6 +85,11 @@ function finish(id: string, result: ApprovalResult): boolean {
   return true;
 }
 
+// Run (and waited for) before a card is shown: the flying cursor stops riding the pointer so the
+// user's own pointer is back and the card can be seen and clicked (task-cursor.ts stopRide).
+let beforeCard: (() => Promise<void>) | null = null;
+export function setBeforeCard(fn: (() => Promise<void>) | null): void { beforeCard = fn; }
+
 /** Ask the user. Resolves 'denied' immediately if there is no window to ask in. */
 export function requestApproval(win: BrowserWindow | null, req: ApprovalRequest): Promise<ApprovalResult> {
   if (!win || win.isDestroyed()) return Promise.resolve('denied');
@@ -95,8 +100,15 @@ export function requestApproval(win: BrowserWindow | null, req: ApprovalRequest)
     log.info('Approval.request', { id, tool: req.tool, class: req.actionClass });
     // The reason can quote a label or path from the screen: one clean line too.
     const reason = req.reason === undefined ? undefined : cleanLine(req.reason);
-    win.webContents.send('approval-request', { id, ...req, reason, timeoutMs: APPROVAL_TIMEOUT_MS });
-    tell({ type: 'ask', id, summary: cleanLine(req.summary), reason, actionClass: req.actionClass });
+    // The prompt counts as pending from now (unrelated bubbles wait for it); the card itself is sent
+    // once the ride (if any) has ended.
+    const show = (): void => {
+      if (win.isDestroyed()) { finish(id, 'cancelled'); return; }
+      win.webContents.send('approval-request', { id, ...req, reason, timeoutMs: APPROVAL_TIMEOUT_MS });
+      tell({ type: 'ask', id, summary: cleanLine(req.summary), reason, actionClass: req.actionClass });
+    };
+    if (!beforeCard) show();
+    else beforeCard().catch(() => { /* the card still shows */ }).then(show);
   });
 }
 
