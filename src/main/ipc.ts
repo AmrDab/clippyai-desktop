@@ -17,6 +17,7 @@ import {
   validateLicenseKey,
   saveLicense,
   clearAllLocalData,
+  signOut,
   getLicenseKey,
   getPlan,
   getBuddyName,
@@ -661,6 +662,29 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
       : await dialog.showMessageBox(opts);
     if (response !== 1) return false; // cancelled
     await clearAllLocalData();
+    app.relaunch();
+    app.exit(0);
+    return true; // not reached
+  });
+
+  // "Sign out" (Settings → License). Forgets the account but keeps what Clippy
+  // learned; confirmed in main for the same reason as reset-app.
+  ipcMain.handle('sign-out', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const opts = {
+      type: 'question' as const,
+      buttons: ['Cancel', 'Sign out'],
+      defaultId: 0,
+      cancelId: 0,
+      title: 'Sign out',
+      message: 'Sign out of ClippyAI?',
+      detail: 'Clippy keeps what he has learned about you and your settings. You can sign back in with your email at any time.',
+    };
+    const { response } = win
+      ? await dialog.showMessageBox(win, opts)
+      : await dialog.showMessageBox(opts);
+    if (response !== 1) return false; // cancelled
+    await signOut();
     app.relaunch();
     app.exit(0);
     return true; // not reached

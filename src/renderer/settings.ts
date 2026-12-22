@@ -293,6 +293,8 @@ async function loadConfig(): Promise<void> {
   const planName = (config.plan as string) || 'Unknown';
   licensePlanDisplay.textContent = planName;
   showPlanFeatures(planName);
+  const signOutCard = document.getElementById('sign-out-card');
+  if (signOutCard) signOutCard.style.display = config.licenseKeyPresent ? '' : 'none';
   renderUsageMeter(planName, config);
   renderUpgradeCta(planName);
 }
@@ -801,6 +803,11 @@ if (btnChangeLicense) {
   });
 
 }
+
+// Sign out — the confirm prompt lives in main; on confirm the app relaunches.
+document.getElementById('btn-sign-out')?.addEventListener('click', () => {
+  void window.clippy.signOut?.();
+});
 
 // Reset ClippyAI (Danger zone) — full local wipe + relaunch into onboarding.
 // The confirm prompt and the wipe both live in main (native dialog); on

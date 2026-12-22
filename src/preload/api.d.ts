@@ -74,6 +74,7 @@ interface Window {
      *  confirm dialog first and resolves false if the user cancels; on
      *  confirm the app relaunches, so this never resolves true in practice. */
     resetApp: () => Promise<boolean>;
+    signOut: () => Promise<boolean>;
 
     /** Permission walkthrough (onboarding). */
     getPermissions: () => Promise<{

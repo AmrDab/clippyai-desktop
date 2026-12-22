@@ -45,6 +45,7 @@ let currentStep = 1;
 let validatedPlan = '';
 // Set after a confirmed email code: main already holds the key + plan.
 let licenseSavedInMain = false;
+let savedVoice = '';
 // Try it (step 4) state — see startTryIt / onTutorialEvent.
 let tutorialStarted = false;
 let tutorialAnswered = false;
@@ -144,13 +145,19 @@ function populateVoices(): void {
     voiceSelect.appendChild(opt);
   }
   // Preselect Clippy's default: option 0 (Microsoft David / Albert) got saved for everyone.
-  const def = pickDefaultVoice(list.map((v) => v.name));
+  // A voice saved before signing out wins.
+  const def = list.some((v) => v.name === savedVoice) ? savedVoice : pickDefaultVoice(list.map((v) => v.name));
   if (def) voiceSelect.value = def;
 }
 
 // Pre-populate voices
 window.speechSynthesis.onvoiceschanged = populateVoices;
 populateVoices();
+void window.clippy.getConfig().then((saved) => {
+  buddyNameInput.value = (saved.buddyName as string) || 'Clippy';
+  savedVoice = (saved.ttsVoice as string) || '';
+  populateVoices();
+});
 
 // ── Step 4: Try it ────────────────────────────────────────────────────
 // Clippy is shown + the brain woken WITHOUT closing this window, so the
@@ -408,7 +415,9 @@ async function activateKey(): Promise<void> {
       licenseInput.value = key;
       if (!IS_MAC) {
         // Windows: no wizard after sign-in. Save the key and go to Clippy.
-        await window.clippy.saveLicense(key, result.plan, 'Clippy', '');
+        // A signed-out user keeps their buddy's name and voice.
+        const saved = await window.clippy.getConfig();
+        await window.clippy.saveLicense(key, result.plan, (saved.buddyName as string) || 'Clippy', (saved.ttsVoice as string) || '');
         await finishFirstRun();
       } else {
         showStep(2);

@@ -182,11 +182,14 @@ export function writeOnboardingProfile(data: OnboardingProfileData): void {
     fs.writeFileSync(dest, body, 'utf-8');
   };
 
+  // Signing back in after "Sign out" lands here again: what Clippy learned
+  // (USER.md) stays, and the first-run ritual does not start over.
+  const returning = fs.existsSync(getProfileFilePath('USER.md'));
   writeFile('IDENTITY.md', true);
-  writeFile('USER.md', true);
+  writeFile('USER.md', false);
   writeFile('SOUL.md', false);   // ship-once, user may edit
   writeFile('MEMORY.md', false); // accumulates — never overwrite
-  writeFile('BOOTSTRAP.md', true); // one-shot ritual; finish_onboarding_chat deletes it
+  if (!returning) writeFile('BOOTSTRAP.md', true); // one-shot ritual; finish_onboarding_chat deletes it
   log.info('Profile written', { dir: getProfileDir(), files: PROFILE_FILES });
 }
 

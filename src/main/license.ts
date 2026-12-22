@@ -248,6 +248,18 @@ export function clearLicense(): void {
 }
 
 /**
+ * Sign out: forget the account, keep everything Clippy learned. The license key
+ * is the only thing that signs the user in (no email or account id is stored);
+ * the usage numbers belong to that account too. The Keychain entries under
+ * 'clippyai-api' are the user's connected-app and OpenAI keys, so they stay.
+ */
+export async function signOut(): Promise<void> {
+  clearLicense();
+  store.set('tokensUsed', 0);
+  store.set('tokensAllowed', 0);
+}
+
+/**
  * Full local reset for the EXPLICIT user "clear license / start fresh" action.
  * Beyond clearLicense(): also wipes the Keychain API tokens (which survive even
  * a manual Application-Support delete) and the on-disk profile so NOTHING is

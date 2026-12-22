@@ -356,6 +356,7 @@ contextBridge.exposeInMainWorld('clippy', {
   // License management
   openExternalUrl: (url: string) => ipcRenderer.invoke('open-external-url', url),
   resetApp: () => ipcRenderer.invoke('reset-app'),
+  signOut: () => ipcRenderer.invoke('sign-out'),
 
   // ── Permission walkthrough (onboarding)
   getPermissions: () => ipcRenderer.invoke('get-permissions'),
