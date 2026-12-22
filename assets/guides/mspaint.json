@@ -8,6 +8,7 @@
     "fill_color": "Click the Fill tool (paint bucket icon). Select a color from the Colors palette. Click on an enclosed area to fill it.",
     "select_color": "Click a color in the Colors palette on the right side of the ribbon. Left-click sets foreground color, right-click sets background color.",
     "erase": "Click the Eraser tool. Click and drag on the canvas to erase.",
+    "paste_image": "Press Ctrl+V. The paste is a FLOATING selection, not yet part of the picture. Commit it by clicking an empty spot on the canvas OUTSIDE the selection (or by switching to another tool, e.g. Pencil). NEVER press Esc: in Paint, Esc cancels the pasted selection and its content is lost.",
     "save_as": "Press Ctrl+Shift+S. Choose format (PNG, JPEG, BMP). Type filename. Click Save."
   },
   "shortcuts": {
@@ -38,6 +39,7 @@
     "For drawing a house: use Rectangle shape for the body, Triangle for the roof, small Rectangle for door/windows.",
     "For freehand drawing: press P for Pencil, then drag on the canvas.",
     "The Text tool (A) requires two clicks: one on the tool, one on the canvas to place the text box.",
-    "Select a larger brush size from the Size dropdown for thicker lines."
+    "Select a larger brush size from the Size dropdown for thicker lines.",
+    "After any paste (Ctrl+V) do NOT press Esc: it discards the floating pasted image. Click empty canvas outside the selection to keep it, then check the image is still there before saying it was pasted."
   ]
 }
