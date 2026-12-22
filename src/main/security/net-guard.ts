@@ -48,10 +48,12 @@ export function httpUrlOrNull(raw: string): string | null {
 /**
  * "https://edge://settings": a second scheme where the host should be. It
  * parses as a real https address (host "edge"), so the browser opens a dead
- * page and the tool reports success. Never a real address.
+ * page and the tool reports success. Never a real address. The same without
+ * slashes (https://about:blank, https://edge:extensions) counts for the schemes
+ * a model writes that way; a digit after the colon is a port, not a scheme.
  */
 export function isDoubledScheme(raw: string): boolean {
-  return /^[a-z][a-z0-9+.-]*:\/\/[a-z][a-z0-9+.-]*:\/\//i.test(String(raw ?? '').trim());
+  return /^[a-z][a-z0-9+.-]*:\/\/(?:[a-z][a-z0-9+.-]*:\/\/|(?:about|edge|chrome|brave):(?!\d))/i.test(String(raw ?? '').trim());
 }
 
 export type InternalBrowser = 'msedge' | 'chrome' | 'brave';
