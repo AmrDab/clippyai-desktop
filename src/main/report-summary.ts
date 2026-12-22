@@ -194,6 +194,18 @@ const DATA_KEYS = new Set([
   'idle_ms', 'reason', 'platform', 'version',
   // a coarse code only: kept when it matches CODE_RE (Turn.error's `error` is one)
   'error', 'tool_calls', 'timeoutMs', 'released',
+  // serializeErr's class and code; its message and stack are free text
+  'name', 'code',
+]);
+
+/** Our own fixed lines on the crash, hang and report paths: kept although they have spaces. */
+const KNOWN_MSGS = new Set([
+  'handleUserMessage threw', 'use-power-pass threw', 'proactiveCheck failed',
+  'Uncaught exception (continuing)', 'Unhandled rejection', 'Unhandled rejection (repeating)',
+  'Renderer gone', 'Renderer recovery gave up',
+  'Turn network error', 'Turn parse error', 'Turn: server unreachable', 'Turn API timeout (60s)', 'Turn aborted by cancel', 'Turn retry',
+  'abortAllInFlightTools threw on hang (non-fatal)', 'Task aborted — no sign of life',
+  'Report.auto skipped', 'Report.auto failed', 'Report.upload failed',
 ]);
 
 /** A value that may stay in an automatic report, or undefined. */
@@ -207,7 +219,7 @@ function keepValue(v: unknown): unknown {
 function stripLine(o: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of LINE_KEYS) {
-    if (k === 'msg' && typeof o.msg === 'string') { out.msg = CODE_RE.test(o.msg) ? o.msg : 'other'; continue; }
+    if (k === 'msg' && typeof o.msg === 'string') { out.msg = CODE_RE.test(o.msg) || KNOWN_MSGS.has(o.msg) ? o.msg : 'other'; continue; }
     const v = keepValue(o[k]);
     if (v !== undefined) out[k] = v;
   }
@@ -215,6 +227,8 @@ function stripLine(o: Record<string, unknown>): Record<string, unknown> {
     const data: Record<string, unknown> = {};
     for (const [k, val] of Object.entries(o.data as Record<string, unknown>)) {
       if (!DATA_KEYS.has(k)) continue;
+      // `name` is an error class only beside a message; elsewhere it could be a person or a file.
+      if (k === 'name' && !('message' in o.data)) continue;
       const v = keepValue(val);
       if (v !== undefined) data[k] = v;
     }

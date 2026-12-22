@@ -253,6 +253,19 @@ describe('automatic reports are an allowlist', () => {
     expect(m).toContain('Jane Doe');
   });
 
+  it('a crash line keeps its message, error class and code, and no free text', () => {
+    const err = { name: 'TypeError', code: 'ERR_X', message: 'C:\\Users\\bob\\secret.txt not found', stack: 'TypeError: secret.txt\n at f' };
+    const out = stripFreeText(JSON.stringify({ ts: at(1), level: 'ERROR', component: 'IPC', msg: 'handleUserMessage threw', data: err }));
+    expect(JSON.parse(out)).toMatchObject({ msg: 'handleUserMessage threw' });
+    expect(JSON.parse(out).data).toEqual({ name: 'TypeError', code: 'ERR_X' });
+    expect(out).not.toContain('secret');
+  });
+
+  it('drops a name that is not an error\'s', () => {
+    const out = stripFreeText(JSON.stringify({ ts: at(1), level: 'INFO', component: 'X', msg: 'x', data: { name: 'resume.docx', step: 1 } }));
+    expect(JSON.parse(out).data).toEqual({ step: 1 });
+  });
+
   it('drops a non-code message name but keeps the line shape', () => {
     const out = stripFreeText(JSON.stringify({ ts: at(1), level: 'INFO', component: 'X', msg: 'has spaces and text', data: { step: 1 } }));
     expect(JSON.parse(out)).toMatchObject({ msg: 'other', data: { step: 1 } });
