@@ -44,7 +44,7 @@ describe('web-app guides on macOS browsers', () => {
     expect(macifyKeys('send=mod+Return')).toBe('send=Cmd+Return');
   });
   it('maps every Mac app name the bridge reports for the shipped native guides', () => {
-    for (const n of ['Slack', 'Discord', 'Spotify', 'Figma', 'Microsoft Excel', 'Microsoft Outlook']) expect(loadGuide(n), n).not.toBeNull();
+    for (const n of ['Slack', 'Discord', 'Spotify', 'Figma', 'Microsoft Excel', 'Microsoft Outlook', 'Freeform']) expect(loadGuide(n), n).not.toBeNull();
     expect(loadGuide('Microsoft Paint')).toBeNull();
   });
 });
