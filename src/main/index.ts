@@ -89,7 +89,7 @@ if (process.platform === 'win32') {
   bootLog('HW_ACCELERATION_DISABLED');
 }
 
-import { createWindow, createOnboardingWindow, getOnboardingWindow, getSettingsWindow } from './window';
+import { createWindow, createOnboardingWindow, getOnboardingWindow, getSettingsWindow, useAccessoryPolicy, focusForUser } from './window';
 import { activateFromUrl, findActivateUrl, planLabel } from './activate';
 import { getBuddyName, getTtsVoice, saveLicense, getPlan } from './license';
 import { refreshPlan } from './account';
@@ -219,6 +219,7 @@ async function handleActivateUrl(url: string): Promise<void> {
   // before the token is redeemed. Onboarding (no license yet, the user just
   // requested the email) proceeds without asking.
   if (!getOnboardingWindow() && isLicensed()) {
+    focusForUser(); // the user clicked the link: the question must not open behind
     const { response } = await dialog.showMessageBox({
       type: 'question',
       buttons: ['Use the new license', 'Keep my current license'],
@@ -240,6 +241,7 @@ async function handleActivateUrl(url: string): Promise<void> {
     log.warn('Activate.failed', { error: result.error });
     telemetry.track('activation', { outcome: 'fail', error: result.error });
     onboarding?.webContents.send('activation-result', { ok: false, message: result.message });
+    if (onboarding) focusForUser();
     onboarding?.focus();
     return;
   }
@@ -250,6 +252,7 @@ async function handleActivateUrl(url: string): Promise<void> {
     // Onboarding advances itself (Meet Clippy) and persists name/voice on Next.
     // The key is already saved here in main; it never goes to the window.
     onboarding.webContents.send('activation-result', { ok: true, plan: result.plan });
+    focusForUser();
     onboarding.focus();
   } else if (mainWindow && !mainWindow.isDestroyed()) {
     const text = `You're all set — ${planLabel(result.plan)} is active! 📎`;
@@ -372,6 +375,7 @@ installNavigationGuards(app, (url) => shell.openExternal(url), {
 
 app.whenReady().then(async () => {
   bootLog('APP_READY');
+  useAccessoryPolicy(); // macOS: Clippy over full-screen apps (window.ts)
   log.info('ClippyAI starting', { version: app.getVersion() });
   log.info('Crash dumps path', app.getPath('crashDumps'));
   telemetry.initTelemetry({ getPlan });

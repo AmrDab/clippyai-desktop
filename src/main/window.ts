@@ -3,7 +3,7 @@ import { uiLang } from './lang';
 import * as telemetry from './telemetry';
 import { elapsedBucket } from './telemetry';
 import { OnboardingTracker, type OnboardingStep } from './onboarding-track';
-import { BrowserWindow, screen, ipcMain, Rectangle, Display } from 'electron';
+import { app, BrowserWindow, screen, ipcMain, Rectangle, Display } from 'electron';
 import path from 'path';
 import { createLogger } from './logger';
 // v0.20.0-alpha.12 — static import (no cycle: window-follow only imports
@@ -121,9 +121,30 @@ function displayForWindow(win: BrowserWindow): Display {
  * macOS: alwaysOnTop('screen-saver') does not cross Spaces, so when the agent
  * opens an app that lives in its own native full-screen Space, Clippy stayed
  * behind on the old desktop. Join every Space, including full-screen ones.
- * skipTransformProcessType: the default transform turns the app into a
- * UIElement app and drops its Dock icon and menu bar — we keep both.
+ *
+ * Only an accessory (UIElement) app may join another app's full-screen Space, so
+ * on macOS Clippy runs as one (useAccessoryPolicy): no Dock icon, no Cmd+Tab
+ * entry, no visible menu bar; the menu-bar Tray is how he is reached. With a
+ * Dock icon he vanished whenever the frontmost app was full screen.
+ * skipTransformProcessType: the policy is already set, and letting Electron
+ * transform the process itself on each call would flip it and flash.
  */
+/** macOS: see pinToAllSpaces. Call once after `ready`, before the first window. */
+export function useAccessoryPolicy(): void {
+  // Electron's default application menu stays set (we never replace it): with no
+  // visible menu bar, Cmd+C/V/X/A/Z in our inputs still route through its Edit
+  // roles. Verify on a Mac.
+  if (process.platform === 'darwin') app.setActivationPolicy('accessory');
+}
+
+/**
+ * macOS: an accessory app's windows can open behind the frontmost app. Only for
+ * windows the user asked for; Clippy and his cards are already on top.
+ */
+export function focusForUser(): void {
+  if (process.platform === 'darwin') app.focus({ steal: true });
+}
+
 export function pinToAllSpaces(win: BrowserWindow): void {
   if (process.platform !== 'darwin') return;
   try {
@@ -487,6 +508,7 @@ export function setClickThrough(win: BrowserWindow, enabled: boolean): void {
 }
 
 export function createSettingsWindow(): BrowserWindow {
+  focusForUser();
   if (settingsWindow && !settingsWindow.isDestroyed()) {
     settingsWindow.focus();
     return settingsWindow;
@@ -536,6 +558,7 @@ export function createSettingsWindow(): BrowserWindow {
 
 /** The setup window: email + 6-digit code (and, on macOS, the rest of the wizard). */
 export function createOnboardingWindow(opts: { lang?: string } = {}): BrowserWindow {
+  focusForUser();
   if (onboardingWindow && !onboardingWindow.isDestroyed()) {
     onboardingWindow.focus();
     return onboardingWindow;
@@ -616,7 +639,10 @@ let logWindow: BrowserWindow | null = null;
 
 /** `openReport` — v0.22 "Report a problem…": open straight into the report dialog. */
 export function createLogWindow(openReport = false): BrowserWindow {
+  focusForUser();
   if (logWindow && !logWindow.isDestroyed()) {
+    // No Dock icon to bring a minimized window back from.
+    if (logWindow.isMinimized()) logWindow.restore();
     logWindow.focus();
     if (openReport) void logWindow.webContents.executeJavaScript('openReport()').catch(() => { /* page still loading */ });
     return logWindow;

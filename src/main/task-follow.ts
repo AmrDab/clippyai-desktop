@@ -53,7 +53,7 @@ export function createTaskFollow(deps: TaskFollowDeps) {
       w.setAlwaysOnTop(true, 'screen-saver');
       // macOS: a native full-screen app lives on its own Space; the window must
       // join every Space (and full-screen ones) or it stays on the old desktop.
-      // skipTransformProcessType keeps the Dock icon and menu bar.
+      // skipTransformProcessType: already an accessory app (window.ts pinToAllSpaces).
       if (deps.platform === 'darwin') w.setVisibleOnAllWorkspaces?.(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       if (!w.isVisible()) w.showInactive();
       w.moveTop();
