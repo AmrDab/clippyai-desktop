@@ -110,7 +110,7 @@ async function buildContext(now: number, idleSec: number): Promise<lm.MomentCont
   };
 }
 
-function fire(win: BrowserWindow, m: lm.Moment, text: string): void {
+function fire(win: BrowserWindow, brain: Brain, m: lm.Moment, text: string): void {
   if (win.isDestroyed()) return;
   log.info('Moment.show', { id: m.id, text });
   const actions = m.buttons?.map((b) => ({ label: b.label, action: b.action, primary: !!b.primary }));
@@ -118,6 +118,7 @@ function fire(win: BrowserWindow, m: lm.Moment, text: string): void {
   // first, or this bubble would replace it (which counts as Deny).
   afterApprovals(() => {
     if (!win.isDestroyed()) win.webContents.send('clippy-speak', { text, animate: m.animate, ruleId: `moment:${m.id}`, actions });
+    if (!win.isDestroyed()) brain.noteOwnLine(text); // a typed "yes" must reach the model with the question
   });
 }
 
@@ -136,7 +137,7 @@ async function tick(win: BrowserWindow, brain: Brain): Promise<void> {
   if (!m) return;
   const text = lm.markShown(m, ctx, state);
   save();
-  fire(win, m, text);
+  fire(win, brain, m, text);
 }
 
 /** A button on a moment's bubble was pressed. */
@@ -222,7 +223,7 @@ export function startScheduler(win: BrowserWindow, brain: Brain): void {
     if (!m) return;
     void buildContext(Date.now(), 10).then((ctx) => {
       const c = { ...ctx, batteryPct: ctx.batteryPct ?? 12, freeDiskGB: ctx.freeDiskGB !== null && ctx.freeDiskGB < 10 ? ctx.freeDiskGB : 8.4, focusMin: Math.max(ctx.focusMin, 95), oldDownloads: ctx.oldDownloads ?? { count: 0, gb: 0 } };
-      fire(win, m, lm.markShown(m, c, state));
+      fire(win, brain, m, lm.markShown(m, c, state));
       save();
     });
   }, 15_000 + i * 45_000));

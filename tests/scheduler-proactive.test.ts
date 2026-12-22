@@ -35,10 +35,13 @@ import { startScheduler, stopScheduler, tidyDownloads } from '../src/main/schedu
 import type { Brain } from '../src/main/brain';
 import type { BrowserWindow } from 'electron';
 
+const noted: string[] = [];
+
 function setup() {
   const sends: Array<{ ch: string; p: any }> = [];
   const win = { isDestroyed: () => false, webContents: { send: (ch: string, p: any) => sends.push({ ch, p }) } };
-  const brain = { getMode: () => 'awake', isBusy: () => h.busy, lastUserMessageAt: 0 };
+  noted.length = 0;
+  const brain = { getMode: () => 'awake', isBusy: () => h.busy, lastUserMessageAt: 0, noteOwnLine: (t: string) => noted.push(t) };
   startScheduler(win as unknown as BrowserWindow, brain as unknown as Brain);
   return sends;
 }
@@ -64,6 +67,7 @@ describe('little moments in the scheduler', () => {
     expect(sends[0].p.ruleId).toMatch(/^moment:(monday-morning|morning)$/);
     expect(sends[0].p.text).toMatch(/Amr/);
     expect(sends[0].p.text).not.toMatch(/Dabbas/);
+    expect(noted).toEqual([sends[0].p.text]); // a typed "yes" has the question to refer to
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(sends.length).toBe(1); // the morning slot is used for today
   });
