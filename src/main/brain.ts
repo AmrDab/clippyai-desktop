@@ -3333,37 +3333,42 @@ ${typingLine}`;
     return out;
   }
 
+  /** The part of a task's teardown that cannot wait: also run when a hung task is let go. */
+  private releaseTaskState(): void {
+    this.isExecuting = false;
+    // v0.21 — the free Power pass covers exactly one task (done, error or
+    // cancel all land here); clear it and drop the renderer's ⚡ pill.
+    if (this.powerPassActive) {
+      // The pass covers one task: did it get anything done? (the owner report: a pass burned and nothing happened)
+      telemetry.track('power_pass', { outcome: this.passActions > 0 ? 'used' : 'no_action', turns: this.passTurns, actions: this.passActions });
+      this.powerPassActive = false;
+      this.emit('power-pass', false);
+    }
+    // v0.19.0-rc.5 — extend the proactive-quiet window past this reply. Replies
+    // never set noRepeatUntil before, so the proactive loop would re-fire
+    // ~10-60s after the user typed (depending on interval). Now any user
+    // turn buys POST_USER_QUIET_MS of silence. Use max() so a longer pre-existing
+    // cooldown (e.g. wake_greeting 120_000) isn't shortened by a fast reply.
+    this.noRepeatUntil = Math.max(this.noRepeatUntil, Date.now() + Brain.POST_USER_QUIET_MS);
+    // Clear task correlation id so subsequent proactive/idle log lines
+    // don't carry a stale id from a finished task.
+    setCurrentTaskId(undefined);
+    // v0.16.0 — stop the renderer's working-animation loop.
+    this.emit('working-stop', { outcome: this.taskOutcome });
+    try { taskFollow.end(); } catch { /* non-fatal */ }
+    // v0.18.1 — stop the takeover monitor.
+    try {
+      userTakeover.stop();
+    } catch { /* non-fatal */ }
+  }
+
   /** What a finishing task puts back: executing flag, pass, quiet window, animation, takeover monitor. */
   private async teardownTask(text: string): Promise<void> {
-      this.isExecuting = false;
-      // v0.21 — the free Power pass covers exactly one task (done, error or
-      // cancel all land here); clear it and drop the renderer's ⚡ pill.
-      if (this.powerPassActive) {
-        // The pass covers one task: did it get anything done? (the owner report: a pass burned and nothing happened)
-        telemetry.track('power_pass', { outcome: this.passActions > 0 ? 'used' : 'no_action', turns: this.passTurns, actions: this.passActions });
-        this.powerPassActive = false;
-        this.emit('power-pass', false);
-      }
-      // v0.19.0-rc.5 — extend the proactive-quiet window past this reply. Replies
-      // never set noRepeatUntil before, so the proactive loop would re-fire
-      // ~10-60s after the user typed (depending on interval). Now any user
-      // turn buys POST_USER_QUIET_MS of silence. Use max() so a longer pre-existing
-      // cooldown (e.g. wake_greeting 120_000) isn't shortened by a fast reply.
-      this.noRepeatUntil = Math.max(this.noRepeatUntil, Date.now() + Brain.POST_USER_QUIET_MS);
-      // Clear task correlation id so subsequent proactive/idle log lines
-      // don't carry a stale id from a finished task.
-      setCurrentTaskId(undefined);
-      // v0.16.0 — stop the renderer's working-animation loop.
-      this.emit('working-stop', { outcome: this.taskOutcome });
-      try { taskFollow.end(); } catch { /* non-fatal */ }
+      this.releaseTaskState();
       try { await taskCursor.end(); } catch { /* non-fatal */ }
 
-      // v0.18.1 — stop the takeover monitor and, if user activity drove
-      // this cancellation, speak a context-appropriate message so the
-      // user knows Clippy noticed.
-      try {
-        userTakeover.stop();
-      } catch { /* non-fatal */ }
+      // v0.18.1 — if user activity drove this cancellation, speak a
+      // context-appropriate message so the user knows Clippy noticed.
       if (this.cancelReason) {
         // v0.20.0 — be aware of WHERE the user went, not just that they took
         // over. Best-effort read of the now-foreground app so Clippy
@@ -3418,11 +3423,7 @@ ${typingLine}`;
       log.info('Task.end', { finalText: '(none)', taskCompleted: false, abortReason: 'hung', stepsUsed: null, released: true });
       telemetry.taskEnd('failed', 'hung', 0);
       this.taskOutcome = 'failed';
-      this.isExecuting = false;
-      setCurrentTaskId(undefined);
-      try { userTakeover.stop(); } catch { /* non-fatal */ }
-      this.emit('working-stop', { outcome: 'failed' });
-      try { taskFollow.end(); } catch { /* non-fatal */ }
+      this.releaseTaskState();
     }, HANG_RELEASE_MS);
     t.unref?.();
   }
