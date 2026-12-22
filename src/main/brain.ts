@@ -68,7 +68,7 @@ import { getGuidePrompt, listGuidedProcesses } from './guides';
 // rule (a lazy require would be tree-shaken out of the production bundle).
 import { InputMonitor } from './input-monitor';
 import { summarizeTyping } from './input-summarizer';
-import { sanitizeReply } from './reply-sanitize';
+import { sanitizeReply, stripNarration } from './reply-sanitize';
 import { WritingWatcher } from './writing-watch';
 import { formatWorkflowHint, recordWorkflow, isEnabled as memoryEnabled } from './memory';
 import { ToolLoopDetector, exemptFromRunawayGuard, notRunAfterFailure, failureStopsTurn, loopResultText } from './tool-loop-detection';
@@ -1663,7 +1663,7 @@ export class Brain {
           this.emit('clippy-speak-partial', { taskId: task_id, text: '' });
         };
         const live: LiveSink = {
-          onText: (soFar) => { liveShown = true; this.emit('clippy-speak-partial', { taskId: task_id, text: soFar }); },
+          onText: (soFar) => { liveShown = true; this.emit('clippy-speak-partial', { taskId: task_id, text: stripNarration(soFar) }); },
           onReset: dropLive,
         };
         const resp = await this.callTurn(contents, {
@@ -1729,7 +1729,10 @@ export class Brain {
         // "play_animation Congratulate" instead of calling the tool). The
         // sprite still performs any animation it named; the syntax never
         // reaches the bubble or TTS.
-        const { text: spoken, animation: leakedAnim } = sanitizeReply(texts.join(' ').trim());
+        const { text: clean, animation: leakedAnim } = sanitizeReply(texts.join(' ').trim());
+        // Next to a tool call the text is sometimes the model's reasoning, not a reply.
+        const spoken = calls.length > 0 ? stripNarration(clean) : clean;
+        if (spoken !== clean) log.info('Brain.narrationDropped', { preview: clean.slice(0, 120), step: step + 1 });
         if (leakedAnim) {
           log.info('Brain.sanitizeReply', { strippedAnimation: leakedAnim, rawPreview: texts.join(' ').trim().slice(0, 80) });
           this.emit('play-animation', leakedAnim);
