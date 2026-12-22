@@ -20,12 +20,18 @@ const ALLOWED_SCHEMES = new Set([
 ]);
 
 import type { ToolResult } from '../types/tool-result';
+import { isDoubledScheme } from '../security/net-guard';
 
 export async function openUrl(params: Record<string, unknown>): Promise<ToolResult> {
   const url = String(params.url || '');
 
   if (!url) {
     return { text: '(error:EMPTY_URL) url parameter is required' };
+  }
+
+  // openExternal "opens" https://edge://extensions as a dead page.
+  if (isDoubledScheme(url)) {
+    return { text: `(error:BAD_URL) "${url.slice(0, 120)}" has two schemes and is not a real address. Nothing was opened. For a browser's own page pass it alone, e.g. edge://settings` };
   }
 
   // Require an EXPLICIT scheme. Bare "example.com" used to default to 'https'
