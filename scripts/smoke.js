@@ -2538,22 +2538,32 @@ function layer2() {
   }
 
   // 2.2 com-outlook-send-email base64 path doesn't crash on edge-case body
-  // (Test only the invocation surface; we don't actually want to send mail.
+  // MUST run with -DryRun: without it the script calls Send() and, where
+  // classic Outlook is installed, mails from the user's own account.
   // Expected outcome: script EITHER exits 0 OR emits clean JSON {ok:false}.
   // Either is acceptable; what we're testing is "doesn't crash on
-  // multi-line / em-dash / smart-quote body".)
+  // multi-line / em-dash / smart-quote body".
   try {
+    // PowerShell -File silently ignores a switch the script does not declare,
+    // so do not launch it at all unless the dry-run guard is in the source.
+    const src = fs.readFileSync(path.join(SCRIPTS, 'com-outlook-send-email.ps1'), 'utf8');
+    const guard = src.indexOf('if ($DryRun)');
+    if (!/\[switch\]\$DryRun/.test(src) || guard < 0 || guard > src.indexOf('$mail.Send()')) {
+      throw Object.assign(new Error('no dry-run guard'), { stderr: 'script has no -DryRun guard before Send(); not run' });
+    }
     const subjectB64 = Buffer.from('Test — \'Smart\' Subject', 'utf8').toString('base64');
     const bodyB64 = Buffer.from("Line 1\n\nLine 2 — em dash\nLine 3 with 'apostrophe'", 'utf8').toString('base64');
     const out = execFileSync('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-File', path.join(SCRIPTS, 'com-outlook-send-email.ps1'),
-      '-to', 'noreply@example.com', '-subjectB64', subjectB64, '-bodyB64', bodyB64,
+      '-to', 'noreply@example.com', '-subjectB64', subjectB64, '-bodyB64', bodyB64, '-DryRun',
     ], { timeout: 10000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
     // Either {ok:true} or {ok:false,error:...} — both are clean JSON.
     const parsed = JSON.parse(out);
-    if (typeof parsed.ok === 'boolean') {
-      pass(`outlook-send-email B64 edge-case: clean JSON (ok=${parsed.ok})`);
+    if (parsed.ok === true && parsed.dryRun !== true) {
+      fail('outlook-send-email B64 edge-case', 'ok=true without dryRun:true: the script may have SENT a real email');
+    } else if (typeof parsed.ok === 'boolean') {
+      pass(`outlook-send-email B64 edge-case: clean JSON (ok=${parsed.ok}, dryRun=${parsed.dryRun === true})`);
     } else {
       fail('outlook-send-email B64 edge-case', `unexpected JSON shape: ${out.substring(0, 100)}`);
     }
