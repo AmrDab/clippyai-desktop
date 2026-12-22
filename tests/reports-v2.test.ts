@@ -377,6 +377,20 @@ describe('task watchdog', () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(touch).toHaveBeenCalledTimes(3);
   });
+
+  // 0.24.23: a hands call may hold the takeover grace for 75 s (cold start 45 s + the action 30 s).
+  it('a 75 s hands call late in an idle stretch is not a hang', async () => {
+    vi.useFakeTimers();
+    let last = Date.now();
+    const onHang = vi.fn();
+    const stop = startTaskWatchdog({ lastActivity: () => last, waitingOnUser: () => false, onHang });
+    await vi.advanceTimersByTimeAsync(60_000); // the model call before the tool logged nothing
+    const p = withHeartbeat(() => { last = Date.now(); }, () => new Promise<void>((r) => setTimeout(r, 75_000)));
+    await vi.advanceTimersByTimeAsync(75_000);
+    await p;
+    expect(onHang).not.toHaveBeenCalled();
+    stop();
+  });
 });
 
 describe('request id', () => {
