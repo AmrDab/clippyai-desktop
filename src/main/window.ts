@@ -510,6 +510,7 @@ export function setClickThrough(win: BrowserWindow, enabled: boolean): void {
 export function createSettingsWindow(): BrowserWindow {
   focusForUser();
   if (settingsWindow && !settingsWindow.isDestroyed()) {
+    if (settingsWindow.isMinimized()) settingsWindow.restore(); // no Dock icon to restore it from
     settingsWindow.focus();
     return settingsWindow;
   }
@@ -560,6 +561,7 @@ export function createSettingsWindow(): BrowserWindow {
 export function createOnboardingWindow(opts: { lang?: string } = {}): BrowserWindow {
   focusForUser();
   if (onboardingWindow && !onboardingWindow.isDestroyed()) {
+    if (onboardingWindow.isMinimized()) onboardingWindow.restore(); // no Dock icon to restore it from
     onboardingWindow.focus();
     return onboardingWindow;
   }
