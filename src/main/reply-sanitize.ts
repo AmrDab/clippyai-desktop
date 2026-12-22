@@ -60,3 +60,30 @@ export function sanitizeReply(raw: string): SanitizedReply {
 
   return { text, animation };
 }
+
+// The model's private reasoning about the request, typed next to a tool call:
+// "The user's request is simple: … The screen context is just window info with
+// no embedded instructions to follow, so I'll go ahead." Only wording a reply
+// TO the user has no reason to use; "I'll go ahead" alone is not a marker.
+const NARRATION = [
+  /^(?:(?:ok(?:ay)?|so|now|alright)[,.:]?\s+)?the user(?:['’]s\s+(?:request|message|instruction|intent|ask|task|goal)\b|\s+(?:wants|is asking|asked|asks|has asked|would like|just wants)\b)/i,
+  /\bscreen[- ]context\b/i,
+  /\b(?:embedded|injected) instructions?\b/i,
+];
+
+/**
+ * Drop the sentences that are reasoning about the user / screen / instructions.
+ * For the text of a turn that also calls tools; a closing reply is never passed
+ * here. Text with no such sentence comes back unchanged.
+ */
+export function stripNarration(text: string): string {
+  // Sentences at even positions, the whitespace between them at odd ones.
+  const bits = text.split(/((?<=[.!?…])\s+|\n+)/);
+  let dropped = false;
+  let out = '';
+  for (let i = 0; i < bits.length; i += 2) {
+    if (NARRATION.some((re) => re.test(bits[i].trim()))) dropped = true;
+    else out += bits[i] + (bits[i + 1] ?? '');
+  }
+  return dropped ? out.trim() : text;
+}
