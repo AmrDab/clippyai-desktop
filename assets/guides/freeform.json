@@ -1,0 +1,35 @@
+{
+  "app": "Freeform",
+  "processNames": ["freeform"],
+  "workflows": {
+    "new_board": "Press Cmd+N.",
+    "add_sticky_note": "Click the toolbar button named Insert Sticky Note. The note appears on the board; type its text, then drag it where you want it.",
+    "add_text_box": "Click the toolbar button named Insert Text Box. The text box appears on the board; type the text, then drag it where you want it.",
+    "add_shape_or_line": "Click the toolbar button named Insert Shape and pick a shape or a line from the list (Browse Content Hub shows more). Then drag it on the board into place.",
+    "add_arrowhead": "Select a line and click Line Ends Inspector in the formatting tools.",
+    "connect_two_items": "Select both items, then choose Insert > Connection Line in the menu bar.",
+    "add_image": "Click the toolbar button named Insert Media and choose Photo or Video, or drag an image file from Finder onto the board.",
+    "move_item": "Drag the item on the board.",
+    "resize_item": "Click the item to select it, then drag one of the handles around it.",
+    "export_pdf": "Choose File > Export Board as PDF in the menu bar."
+  },
+  "shortcuts": {
+    "new_board": "Cmd+N",
+    "zoom_in": "Cmd+Plus",
+    "zoom_out": "Cmd+Minus",
+    "undo": "Cmd+Z",
+    "select_all": "Cmd+A",
+    "delete_selection": "Delete",
+    "bring_to_front": "Shift+Cmd+F",
+    "send_to_back": "Shift+Cmd+B",
+    "group": "Option+Cmd+G"
+  },
+  "layout": {
+    "toolbar": "Top of the window: the insert buttons (sticky note, shape, text box, media).",
+    "board": "The large canvas below the toolbar."
+  },
+  "tips": [
+    "The board is a canvas: add an item with its toolbar button (press it by name), then drag the item on the board to place it.",
+    "Items on the board may have no accessibility names: look at a screenshot to find them."
+  ]
+}
