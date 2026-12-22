@@ -97,6 +97,11 @@
       resize: vertical;
       box-sizing: border-box;
     }
+    .report-dialog label.field { display: block; font-size: 12px; margin: 10px 0 4px; color: #d4d4d4; }
+    .report-dialog textarea.short { min-height: 64px; }
+    .report-dialog .shot-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; }
+    .report-dialog .shot-note { margin: 2px 0 0 24px; font-size: 11px; color: #888; }
+    .report-actions button:disabled { opacity: 0.5; cursor: default; }
     .report-dialog textarea:focus { outline: 1px solid #4CAF50; border-color: #4CAF50; }
     .report-actions {
       display: flex;
@@ -121,7 +126,6 @@
     }
     .report-actions button:hover { background: #505050; }
     .report-actions button.primary:hover { background: #f57c00; }
-    .report-counter { font-size: 11px; color: #888; margin-top: 4px; text-align: right; }
     .log-line { padding: 1px 0; }
     .log-info { color: #4ec9b0; }
     .log-warn { color: #dcdcaa; }
@@ -149,12 +153,24 @@
   <div class="report-overlay" id="report-overlay">
     <div class="report-dialog">
       <h3>Report an issue</h3>
-      <p>Tell us what happened — what you asked Clippy to do, what went wrong, and when. The more detail, the faster we can fix it. Your logs are attached automatically.</p>
+      <p>Your logs and a short summary of your settings and recent chat are attached automatically.</p>
+      <label class="field" for="report-trying">What were you trying to do?</label>
       <textarea
-        id="report-description"
-        placeholder="Example: Asked Clippy to open Paint and draw a square. Paint opened but nothing was drawn. Happened around 2pm."
-        maxlength="4000"></textarea>
-      <div class="report-counter"><span id="report-chars">0</span> / 4000</div>
+        id="report-trying"
+        class="short"
+        placeholder="Example: Asked Clippy to open Paint and draw a square."
+        maxlength="1000"></textarea>
+      <label class="field" for="report-happened">What happened instead?</label>
+      <textarea
+        id="report-happened"
+        class="short"
+        placeholder="Example: Paint opened but nothing was drawn."
+        maxlength="2000"></textarea>
+      <div class="shot-row">
+        <input type="checkbox" id="report-screenshot" />
+        <label for="report-screenshot">Attach a screenshot of my screen</label>
+      </div>
+      <p class="shot-note">Only sent if you tick this. It may show what's on your screen.</p>
       <p id="report-error" style="color:#ef9a9a;margin:6px 0 0;display:none"></p>
       <div class="report-actions">
         <button id="btn-report-cancel">Cancel</button>
@@ -225,8 +241,9 @@
 
     // Report dialog — open it, let user describe the issue, then submit
     const reportOverlay = document.getElementById('report-overlay');
-    const reportDescription = document.getElementById('report-description');
-    const reportChars = document.getElementById('report-chars');
+    const reportTrying = document.getElementById('report-trying');
+    const reportHappened = document.getElementById('report-happened');
+    const reportShot = document.getElementById('report-screenshot');
     const btnReport = document.getElementById('btn-report');
     const btnReportSend = document.getElementById('btn-report-send');
     const btnReportCancel = document.getElementById('btn-report-cancel');
@@ -234,15 +251,17 @@
 
     function openReport() {
       reportError.style.display = 'none';
-      reportDescription.value = '';
-      reportChars.textContent = '0';
+      reportTrying.value = '';
+      reportHappened.value = '';
+      reportShot.checked = false;
+      updateSendEnabled();
       reportOverlay.classList.add('visible');
       // Delay focus to let the overlay render first. Without this the
       // textarea can lose focus to the overlay on some Electron versions.
       setTimeout(() => {
-        reportDescription.focus();
+        reportTrying.focus();
         // Belt-and-suspenders: some Electron builds need a click too
-        reportDescription.click();
+        reportTrying.click();
       }, 150);
     }
     function closeReport() {
@@ -251,9 +270,11 @@
 
     btnReport.addEventListener('click', openReport);
     btnReportCancel.addEventListener('click', closeReport);
-    reportDescription.addEventListener('input', () => {
-      reportChars.textContent = reportDescription.value.length;
-    });
+    // "What happened" is required (at least 5 characters).
+    function updateSendEnabled() {
+      btnReportSend.disabled = reportHappened.value.trim().length < 5;
+    }
+    reportHappened.addEventListener('input', updateSendEnabled);
     // Stop clicks INSIDE the dialog from bubbling to the overlay's
     // click-to-close handler. This prevents the overlay from stealing
     // focus away from the textarea during interaction.
@@ -273,29 +294,29 @@
       btnReportSend.textContent = 'Sending...';
       btnReportSend.disabled = true;
       btnReportCancel.disabled = true;
-      const description = reportDescription.value.trim();
+      const input = {
+        trying: reportTrying.value.trim(),
+        happened: reportHappened.value.trim(),
+        screenshot: reportShot.checked,
+      };
       try {
-        const content = await window.clippy.readLogFile();
-        if (content) {
-          const ok = await window.clippy.reportLogs(content, description);
-          if (ok) {
-            status.textContent = description
-              ? 'Report sent with your description! Our team will review it.'
-              : 'Report sent! Our team will review it.';
-            holdStatusUntil = Date.now() + 10000;
-            closeReport();
-          } else {
-            reportError.textContent = "Couldn't send the report. Check your internet and try again.";
-            reportError.style.display = 'block';
-          }
+        // Sent only on a 2xx from the server: true, 'no-screenshot' or false.
+        const ok = await window.clippy.reportLogs(input);
+        if (ok) {
+          status.textContent = ok === 'no-screenshot'
+            ? "Report sent! (The screenshot couldn't be added.)"
+            : 'Report sent! Our team will review it.';
+          holdStatusUntil = Date.now() + 10000;
+          closeReport();
         } else {
-          status.textContent = 'No logs to report.';
+          reportError.textContent = "Couldn't send the report. Check your internet and try again.";
+          reportError.style.display = 'block';
         }
       } catch (err) {
         status.textContent = 'Failed to send report.';
       }
       btnReportSend.textContent = 'Send Report';
-      btnReportSend.disabled = false;
+      updateSendEnabled();
       btnReportCancel.disabled = false;
     });
 
