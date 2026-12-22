@@ -62,3 +62,9 @@ export function buildAutoPayload(c: Common & { trigger: string }): Record<string
     summary: c.summary,
   };
 }
+
+/** What the dialog is told. 'no-screenshot': sent, but the ticked picture could not be taken. */
+export function reportSent(status: number, wanted: boolean, screenshot: string | null): boolean | 'no-screenshot' {
+  if (status < 200 || status >= 300) return false;
+  return wanted && !screenshot ? 'no-screenshot' : true;
+}

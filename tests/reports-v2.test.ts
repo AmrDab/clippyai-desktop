@@ -6,7 +6,7 @@ vi.mock('electron', () => ({ app: { isPackaged: false } }));
 
 import { splitLog, assembleBundle, MAX_BUNDLE_CHARS } from '../src/main/bundle-trim';
 import { buildSummary, stripFreeText, scrubDeep, type AppState } from '../src/main/report-summary';
-import { buildUserPayload, buildAutoPayload, validateUserInput, MAX_SCREENSHOT_CHARS } from '../src/main/report-payload';
+import { buildUserPayload, buildAutoPayload, reportSent, validateUserInput, MAX_SCREENSHOT_CHARS } from '../src/main/report-payload';
 import { autoReportAllowed, recentSends, isReportableTurnError, AUTO_MIN_GAP_MS, AUTO_MAX_PER_DAY } from '../src/main/auto-report-caps';
 import { startTaskWatchdog, withHeartbeat } from '../src/main/task-watchdog';
 import { newRequestId, withRequestId, REQUEST_ID_HEADER } from '../src/main/turn-request-id';
@@ -287,6 +287,15 @@ describe('payloads', () => {
     expect(buildUserPayload({ ...common, input: { trying: '', happened: 'broken thing', screenshot: shot } })).toHaveProperty('screenshot', shot);
     expect(buildUserPayload({ ...common, input: { trying: '', happened: 'broken thing', screenshot: 'data:image/png;base64,AA' } })).not.toHaveProperty('screenshot');
     expect(buildUserPayload({ ...common, input: { trying: '', happened: 'broken thing', screenshot: shot + 'A'.repeat(MAX_SCREENSHOT_CHARS) } })).not.toHaveProperty('screenshot');
+  });
+
+  it('says so when the ticked screenshot could not be taken', () => {
+    expect(reportSent(200, true, null)).toBe('no-screenshot');
+    expect(reportSent(200, true, shot)).toBe(true);
+    expect(reportSent(200, false, null)).toBe(true);
+    expect(reportSent(500, true, null)).toBe(false);
+    const src = fs.readFileSync(path.join(__dirname, '../src/renderer/logs.html'), 'utf-8');
+    expect(src).toContain("ok === 'no-screenshot'");
   });
 
   it('clips trying to 1000 and happened to 2000 chars', () => {

@@ -300,10 +300,12 @@
         screenshot: reportShot.checked,
       };
       try {
-        // Sent only on a 2xx from the server (the main process answers true/false).
+        // Sent only on a 2xx from the server: true, 'no-screenshot' or false.
         const ok = await window.clippy.reportLogs(input);
         if (ok) {
-          status.textContent = 'Report sent! Our team will review it.';
+          status.textContent = ok === 'no-screenshot'
+            ? "Report sent! (The screenshot couldn't be added.)"
+            : 'Report sent! Our team will review it.';
           holdStatusUntil = Date.now() + 10000;
           closeReport();
         } else {

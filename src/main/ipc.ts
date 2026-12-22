@@ -5,7 +5,7 @@ import { checkForUpdates, downloadUpdate, installUpdate, initUpdater, startPerio
 import { createLogger, serializeErr, ingestRendererLog, readCurrentLog, scrubPII } from './logger';
 import { buildBundle } from './support-bundle';
 import { buildSummary, scrubDeep } from './report-summary';
-import { buildUserPayload, validateUserInput, type UserReportInput } from './report-payload';
+import { buildUserPayload, validateUserInput, type UserReportInput, reportSent } from './report-payload';
 import { collectAppState, postReport, captureScreenshot } from './report-send';
 import { initAutoReports } from './auto-report';
 import * as telemetry from './telemetry';
@@ -1211,7 +1211,7 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
         input: { trying: scrubPII(trying), happened: scrubPII(happened), screenshot },
       }));
       log.info('Report.upload', { manifest, status, screenshot: !!screenshot });
-      return status >= 200 && status < 300;
+      return reportSent(status, input?.screenshot === true, screenshot);
     } catch (err) {
       log.error('Report.upload failed', serializeErr(err));
       return false;
