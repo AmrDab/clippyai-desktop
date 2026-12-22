@@ -1570,6 +1570,9 @@ export class Brain {
         ...this.history.map(({ role, parts }) => ({ role, parts })),
         { role: 'user', parts: userParts },
       ];
+      // A request must not open with the assistant's turn, and history can: a line
+      // Clippy said first (noteOwnLine), or trimming. The marker is sent, never saved.
+      if (contents[0].role === 'model') contents.unshift({ role: 'user', parts: [{ text: '(Clippy spoke first.)' }] });
 
       // Persist the unaugmented user text to history (text-only; the
       // cursor-vision inlineData would defeat per-task pruning if kept).

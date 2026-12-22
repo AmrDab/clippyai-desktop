@@ -57,9 +57,14 @@ describe('a rule offer and the "yes" that follows', () => {
       return { parts: [{ text: 'On it.' }], finish_reason: 'stop', tokens_used: 1, tokens_allowed: 100 };
     };
     await brain.handleUserMessage('yes');
-    expect(sent.map((c) => c.role)).toEqual(['model', 'user']);
-    expect(textOf(sent[0])).toBe(offer);
-    expect(textOf(sent[1]).startsWith('yes')).toBe(true);
-    expect(sent[0]).not.toHaveProperty('unprompted');
+    // The request opens with a user turn; the offer still comes before the "yes".
+    expect(sent.map((c) => c.role)).toEqual(['user', 'model', 'user']);
+    expect(textOf(sent[0])).toBe('(Clippy spoke first.)');
+    expect(textOf(sent[1])).toBe(offer);
+    expect(textOf(sent[2]).startsWith('yes')).toBe(true);
+    expect(sent[1]).not.toHaveProperty('unprompted');
+    // The marker is neither saved nor shown in the history panel.
+    expect(b.history.map(textOf)).toEqual([offer, 'yes', 'On it.']);
+    expect(brain.getConversation().map((c) => c.text)).toEqual([offer, 'yes', 'On it.']);
   }, 30_000);
 });
