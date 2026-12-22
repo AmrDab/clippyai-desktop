@@ -684,6 +684,8 @@ export function registerIpcHandlers(brain: Brain, mainWindow: BrowserWindow): vo
       ? await dialog.showMessageBox(win, opts)
       : await dialog.showMessageBox(opts);
     if (response !== 1) return false; // cancelled
+    // A paired phone could otherwise keep controlling this PC for whoever signs in next.
+    try { dispatchMod.unpair(); } catch { /* best-effort */ }
     await signOut();
     app.relaunch();
     app.exit(0);
