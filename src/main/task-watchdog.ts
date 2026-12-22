@@ -1,8 +1,8 @@
 /**
  * Hang detection for a running task (Reports v2 §5, GitHub #58): a task that
  * shows no sign of life for 120 s is ended visibly instead of waiting forever.
- * "Sign of life" is any log line carrying the task's id (logger.ts keeps the
- * time), an approval card waiting on the user, or a running tool's heartbeat.
+ * "Sign of life" is a task / turn / tool log line under the task's id
+ * (logger.ts keeps the time), an approval card waiting on the user, or a running tool's heartbeat.
  * Pure: the clock, the timers and the hang action are injected.
  */
 

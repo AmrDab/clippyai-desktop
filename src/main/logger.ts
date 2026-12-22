@@ -379,8 +379,11 @@ let currentTaskId: string | undefined;
 export function setCurrentTaskId(id: string | undefined): void { currentTaskId = id; }
 export function getCurrentTaskId(): string | undefined { return currentTaskId; }
 
-// Reports v2 — time of the last line written under a task id: the task
-// watchdog's "sign of life" (task-watchdog.ts). A long tool ticks it by hand.
+// Reports v2 — time of the last task / turn / tool line written under a task id:
+// the task watchdog's "sign of life" (task-watchdog.ts). A long tool ticks it by hand.
+// Named, not excluded: background loops (proactive ticks, window follow) inherit
+// the task id too, and would keep a hung task alive forever.
+const TASK_ACTIVITY_RE = /^(User\.message$|Task\.|Turn[. :]|Tool\.|Approval\.|Hands\.)/;
 let lastTaskActivityAt = 0;
 export function noteTaskActivity(): void { lastTaskActivityAt = Date.now(); }
 export function getLastTaskActivityAt(): number { return lastTaskActivityAt; }
@@ -403,7 +406,10 @@ function writeLog(
 
   // Explicit ctx.task_id wins; otherwise inherit the active task id (if any).
   const taskId = ctx?.task_id ?? currentTaskId;
-  if (taskId) { entry.task_id = taskId; lastTaskActivityAt = Date.now(); }
+  if (taskId) {
+    entry.task_id = taskId;
+    if (TASK_ACTIVITY_RE.test(message)) lastTaskActivityAt = Date.now();
+  }
   if (ctx?.source) entry.source = ctx.source;
 
   if (data !== undefined) {

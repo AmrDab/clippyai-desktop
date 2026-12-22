@@ -10,7 +10,7 @@ import { buildUserPayload, buildAutoPayload, validateUserInput, MAX_SCREENSHOT_C
 import { autoReportAllowed, recentSends, isReportableTurnError, AUTO_MIN_GAP_MS, AUTO_MAX_PER_DAY } from '../src/main/auto-report-caps';
 import { startTaskWatchdog, withHeartbeat } from '../src/main/task-watchdog';
 import { newRequestId, withRequestId, REQUEST_ID_HEADER } from '../src/main/turn-request-id';
-import { scrubPII } from '../src/main/logger';
+import { scrubPII, createLogger, setCurrentTaskId, getLastTaskActivityAt } from '../src/main/logger';
 import { TaskSlot, TaskSuperseded, assertLive } from '../src/main/task-guard';
 import { senderIsWindow } from '../src/main/ipc-guard';
 
@@ -390,6 +390,44 @@ describe('task watchdog', () => {
     await p;
     expect(onHang).not.toHaveBeenCalled();
     stop();
+  });
+
+  // Background lines inherit the running task's id: they must not count.
+  it('a hung task still fires at 120 s while proactive gate lines keep logging', async () => {
+    vi.useFakeTimers();
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const brain = createLogger('Brain');
+    const follow = createLogger('WindowFollow');
+    setCurrentTaskId('hung-task');
+    brain.info('Task.start', {});
+    const started = Date.now();
+    const onHang = vi.fn();
+    const stop = startTaskWatchdog({ lastActivity: () => Math.max(started, getLastTaskActivityAt()), waitingOnUser: () => false, onHang });
+    const noise = setInterval(() => {
+      brain.info('Proactive.tick', { gate: 'task_in_flight' });
+      follow.info('WindowFollow.move', {});
+    }, 5_000);
+    await vi.advanceTimersByTimeAsync(110_000);
+    expect(onHang).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(onHang).toHaveBeenCalledTimes(1);
+    clearInterval(noise);
+    stop();
+    setCurrentTaskId(undefined);
+    out.mockRestore();
+  });
+
+  it('task, turn and tool lines are a sign of life', () => {
+    vi.useFakeTimers();
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    setCurrentTaskId('live-task');
+    for (const msg of ['User.message', 'Task.start', 'Turn.ok', 'Turn retry', 'Turn: server unreachable', 'Tool.call', 'Approval.resolved', 'Hands.call']) {
+      vi.advanceTimersByTime(1000);
+      createLogger('Brain').info(msg);
+      expect(getLastTaskActivityAt(), msg).toBe(Date.now());
+    }
+    setCurrentTaskId(undefined);
+    out.mockRestore();
   });
 });
 
