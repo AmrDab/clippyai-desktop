@@ -18,6 +18,7 @@
 #   -attachments   (optional, comma-separated absolute paths)
 #
 #   -verifySec     (optional, default 12) how long to look for the message in Sent Items
+#   -DryRun        (tests only) build the MailItem, discard it, never call Send()
 #
 # Outputs JSON on the last line. Always emits {ok:true,...} or {ok:false,error:...}.
 # v0.24 - ok:true carries verified (found in Sent Items) + verifiedVia.
@@ -30,7 +31,8 @@ param(
     [string]$bodyB64 = "",
     [string]$cc = "",
     [string]$attachments = "",
-    [int]$verifySec = 12
+    [int]$verifySec = 12,
+    [switch]$DryRun
 )
 
 function Out-Result($obj) {
@@ -83,6 +85,11 @@ try {
             $ap = $p.Trim()
             if ($ap -and (Test-Path $ap)) { $mail.Attachments.Add($ap) | Out-Null }
         }
+    }
+    if ($DryRun) {
+        try { $mail.Close(1) } catch { }  # 1 = olDiscard
+        Out-Result @{ ok = $true; to = $to; subject = $subject; sent = $false; dryRun = $true }
+        return  # before Send(); finally still releases the COM objects
     }
     $sendStart = (Get-Date).AddSeconds(-30)
     $mail.Send()
