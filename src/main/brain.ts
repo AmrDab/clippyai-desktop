@@ -75,7 +75,7 @@ import { ToolLoopDetector, exemptFromRunawayGuard, notRunAfterFailure, failureSt
 import { AbortRegistry, abortableDelay } from './turn-abort';
 import { TurnStreamParser, type TurnStreamEvent } from './turn-stream';
 import { isPlainChat, type PlainChatContext } from './plain-chat';
-import { freshUnsolicited, unsolicitedNote, type Unsolicited } from './unsolicited';
+import { ownLineForHistory } from './unsolicited';
 import * as telemetry from './telemetry';
 import Store from 'electron-store';
 import { devVersionHeaders } from './dev-version';
@@ -395,6 +395,8 @@ type Part = TextPart | FunctionCallPart | FunctionResponsePart | InlineDataPart;
 type Content = {
   role: 'user' | 'model';
   parts: Part[];
+  /** History only: a line Clippy said on his own (noteOwnLine). Never sent to the server. */
+  unprompted?: true;
 };
 
 /**
@@ -757,8 +759,6 @@ export class Brain {
   private static readonly HISTORY_MAX_MESSAGES = 120; // hard ceiling (file/RAM safety)
   private historyPath: string | null = null;
   private recentProactiveMessages: string[] = [];
-  /** The last tip / suggestion Clippy made on his own; the next user message may answer it (unsolicited.ts). */
-  private lastUnsolicited: Unsolicited | null = null;
   private static readonly MAX_PROACTIVE_HISTORY = 8;
   // v0.20.0 "Lumiere" SHADOW MODE — passive observation state for the
   // probabilistic scorer. Populated each proactive tick; feeds scorer
@@ -1454,12 +1454,8 @@ export class Brain {
       // use_computer tool, no screen dump. Never for a resumed task,
       // onboarding, a Power pass, BYOK (which ignores it), or an answer to
       // something Clippy asked; later steps of a task are always full.
-      // A tip or suggestion Clippy made on his own is not in the history
-      // (unsolicited.ts): the model is told about it once, on this message.
-      const tip = freshUnsolicited(this.lastUnsolicited, Date.now());
-      this.lastUnsolicited = null;
       let light = !resumed && !this.tutorialActive && !this.powerPassActive && !byokMod.isByokActive()
-        && isPlainChat(text, this.plainChatContext(text, busyAtStart, tip));
+        && isPlainChat(text, this.plainChatContext(text, busyAtStart));
 
       // One bounded capture (screen-context.ts): never blocks the turn for long, and
       // the active process comes from the same call (no second get_active_window).
@@ -1538,7 +1534,6 @@ export class Brain {
         ? `${text}\n\n${this.fenceScreenContext(screenContext, task_id)}`
         : text)
         + (screenMissed ? "\n\n[Screen capture didn't come through this time. Tell the user plainly you couldn't catch their screen just now and ask them to try again — don't say you have no way to see the screen.]" : '')
-        + (tip ? unsolicitedNote(tip) : '')
         // A light turn has no skill tools to point at.
         + (light ? '' : skillsPreamble);
 
@@ -1572,7 +1567,7 @@ export class Brain {
         ? [...cursorParts, { text: initialText }]
         : [{ text: initialText }];
       const contents: Content[] = [
-        ...this.history,
+        ...this.history.map(({ role, parts }) => ({ role, parts })),
         { role: 'user', parts: userParts },
       ];
 
@@ -1702,7 +1697,7 @@ export class Brain {
             const fullOk = !!screenContext && !screenContext.startsWith('<screen-context-');
             contents[contents.length - 1] = {
               role: 'user',
-              parts: [{ text: (fullOk ? `${text}\n\n${this.fenceScreenContext(screenContext, task_id)}` : text) + (tip ? unsolicitedNote(tip) : '') + skillsPreamble }],
+              parts: [{ text: (fullOk ? `${text}\n\n${this.fenceScreenContext(screenContext, task_id)}` : text) + skillsPreamble }],
             };
             step--;
             continue;
@@ -2793,6 +2788,7 @@ export class Brain {
         const name = profile.Name;
         const greeting = `Hi ${name}! Click me to chat — I can help with whatever you're working on.`;
         log.info('Clippy.say', { text: greeting, animation: 'Wave', trigger: 'wake_greeting' });
+        this.noteOwnLine(greeting);
         this.emit('clippy-speak', { text: greeting, animate: 'Wave' });
         // v0.16.2 — was 120_000 (2 min). Per support report e8f2fb63 the user
         // saw the wake greeting and then 2 min of silence before any real
@@ -2922,7 +2918,7 @@ export class Brain {
               this.recentProactiveMessages.shift();
             }
             telemetry.noteProactive('shown');
-            this.lastUnsolicited = { text, at: Date.now() };
+            this.noteOwnLine(text);
             log.info('Clippy.say', { text, animation: rule.animation, trigger: 'rule', rule_id: rule.id });
             this.emit('clippy-speak', { text, animate: rule.animation, ruleId: rule.id });
             this.noRepeatUntil = Date.now() + settingsStore.get('proactiveCooldownMs');
@@ -3002,7 +2998,7 @@ export class Brain {
         this.recentProactiveMessages.shift();
       }
       telemetry.noteProactive('shown');
-      this.lastUnsolicited = { text: reply, at: Date.now() };
+      this.noteOwnLine(reply);
       log.info('Clippy.say', { text: reply, animation: 'GetAttention', trigger: 'proactive' });
       this.emit('clippy-speak', { text: reply, animate: 'GetAttention' });
       // v0.12.3 — cooldown is now user-configurable via Settings → Brain →
@@ -3097,10 +3093,9 @@ ${typingLine}`;
   }
 
   /** What isPlainChat needs besides the text: Clippy's last reply (a question → follow-up), skills, known apps. */
-  private plainChatContext(text: string, pending: boolean, tip: string | null): PlainChatContext {
+  private plainChatContext(text: string, pending: boolean): PlainChatContext {
     const prev = this.history[this.history.length - 1];
-    // A tip Clippy just made on his own is the line the user is most likely answering.
-    const lastReply = tip ?? (prev?.role === 'model' ? stripReceiptNote(prev.parts.filter(isText).map((p) => p.text).join(' ')) : '');
+    const lastReply = prev?.role === 'model' ? stripReceiptNote(prev.parts.filter(isText).map((p) => p.text).join(' ')) : '';
     let skillNames: string[] = [];
     try {
       skillNames = skillRegistryMod.getInstalledSkillsForPrompt().flatMap((s) => [s.name, s.slug]).filter(Boolean);
@@ -3304,6 +3299,19 @@ ${typingLine}`;
       if (overlap / Math.min(a.size, b.size) > 0.35) return true;
     }
     return false;
+  }
+
+  /**
+   * A line Clippy showed outside a user task (a rule offer, a tip, a greeting, a
+   * scripted moment) goes into the history as his own turn, so a following
+   * "yes" has something to refer to. Call it only for lines actually shown.
+   */
+  noteOwnLine(text: string): void {
+    const line = ownLineForHistory(text);
+    if (!line) return;
+    const prev = this.history[this.history.length - 1];
+    if (prev?.role === 'model' && prev.parts.filter(isText).map((p) => p.text).join(' ') === line) return;
+    this.pushHistory({ role: 'model', parts: [{ text: line }], unprompted: true });
   }
 
   private pushHistory(msg: Content): void {
